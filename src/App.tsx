@@ -1,121 +1,199 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, Flag, LayoutDashboard, LogOut, Plus } from 'lucide-react'
+import { BudgetTab } from './components/BudgetTab'
+import { CsvBackupButton } from './components/CsvBackupButton'
+import { GoalsTab } from './components/GoalsTab'
+import { LoginScreen } from './components/LoginScreen'
+import { QuickAddTab } from './components/QuickAddTab'
+import { useAuth } from './context/useAuth'
+import { getMonthKey, getTodayDateStr } from './lib/format'
+import { postDueRecurringTransactions } from './lib/recurringAutoPost'
+import { seedCategories } from './lib/seedCategories'
+import { useMonthData } from './hooks/useMonthData'
+
+type Tab = 'Add' | 'Budget' | 'Goals'
+
+const tabs: { label: Tab; icon: typeof Plus }[] = [
+  { label: 'Add', icon: Plus },
+  { label: 'Budget', icon: LayoutDashboard },
+  { label: 'Goals', icon: Flag },
+]
+
+function shiftMonth(monthKey: string, offset: number): string {
+  const [year, month] = monthKey.split('-').map(Number)
+  const date = new Date(year, month - 1 + offset, 1)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
 
 function App() {
-  const [count, setCount] = useState(0)
+  const { user, status, signOutUser } = useAuth()
+  const [activeTab, setActiveTab] = useState<Tab>('Add')
+  const [monthKey, setMonthKey] = useState(() => getMonthKey(getTodayDateStr()))
+  const [seedFailure, setSeedFailure] = useState<{ uid: string; message: string } | null>(null)
+  const [recurringFailure, setRecurringFailure] = useState<{ uid: string; message: string } | null>(null)
+  const { categories, transactions, loading, error } = useMonthData(
+    monthKey,
+    status === 'authenticated',
+  )
+
+  useEffect(() => {
+    if (status !== 'authenticated') return
+    const uid = user?.uid
+    if (!uid) return
+    let isActive = true
+    void seedCategories().catch((seedFailure: unknown) => {
+      if (isActive) {
+        setSeedFailure({
+          uid,
+          message: seedFailure instanceof Error
+            ? seedFailure.message
+            : 'Could not initialize household categories.',
+        })
+      }
+    })
+    return () => {
+      isActive = false
+    }
+  }, [status, user])
+  const seedError =
+    seedFailure && seedFailure.uid === user?.uid ? seedFailure.message : null
+  useEffect(() => {
+    if (status !== 'authenticated' || !user?.uid) return
+    let isActive = true
+    void postDueRecurringTransactions(user).catch((postingError: unknown) => {
+      if (isActive) {
+        setRecurringFailure({
+          uid: user.uid,
+          message: postingError instanceof Error
+            ? postingError.message
+            : 'Could not post due recurring transactions.',
+        })
+      }
+    })
+    return () => {
+      isActive = false
+    }
+  }, [status, user])
+  const recurringError =
+    recurringFailure && recurringFailure.uid === user?.uid ? recurringFailure.message : null
+
+  if (status === 'loading') {
+    return (
+      <main className="flex min-h-screen items-center justify-center text-sm text-slate-500">
+        Loading your household…
+      </main>
+    )
+  }
+
+  if (status !== 'authenticated' || !user) {
+    return <LoginScreen />
+  }
+
+  const userInitial = user.displayName?.trim().charAt(0) || user.email?.trim().charAt(0) || '?'
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="mx-auto min-h-screen max-w-[480px] bg-slate-50 pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <div className="flex min-h-16 items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold text-slate-900">Family Finance 2027</h1>
+            <div className="mt-1 flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => setMonthKey((month) => shiftMonth(month, -1))}
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <ArrowLeft aria-hidden="true" size={15} />
+              </button>
+              <span className="min-w-18 text-center text-xs font-medium tabular-nums text-slate-600">
+                &lt; {monthKey} &gt;
+              </span>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => setMonthKey((month) => shiftMonth(month, 1))}
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <ArrowRight aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <CsvBackupButton
+              monthKey={monthKey}
+              transactions={transactions}
+              categories={categories}
+            />
+            <span
+              aria-label={user.displayName || user.email || 'Signed-in user'}
+              className="flex size-9 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold uppercase text-slate-700"
+            >
+              {userInitial}
+            </span>
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              aria-label="Sign out"
+              className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <LogOut aria-hidden="true" size={18} />
+            </button>
+          </div>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+      </header>
 
-      <div className="ticks"></div>
+      {recurringError && (
+        <p role="alert" className="mx-4 mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          {recurringError}
+        </p>
+      )}
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      <main className="px-5 py-7">
+        {activeTab === 'Add' && (
+          <QuickAddTab
+            categories={categories}
+            transactions={transactions}
+            monthKey={monthKey}
+            loading={loading}
+            dataError={error}
+            seedError={seedError}
+          />
+        )}
+        {activeTab === 'Budget' && (
+          <BudgetTab
+            categories={categories}
+            transactions={transactions}
+            monthKey={monthKey}
+            loading={loading}
+            dataError={error}
+          />
+        )}
+        {activeTab === 'Goals' && <GoalsTab />}
+      </main>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <nav
+        aria-label="Main navigation"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      >
+        <div className="mx-auto flex min-h-16 max-w-[480px] items-center justify-around">
+          {tabs.map(({ label, icon: Icon }) => (
+            <button
+              key={label}
+              type="button"
+              aria-current={activeTab === label ? 'page' : undefined}
+              onClick={() => setActiveTab(label)}
+              className={`flex min-w-20 flex-col items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium transition ${
+                activeTab === label ? 'text-blue-700' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Icon aria-hidden="true" size={20} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </div>
   )
 }
 

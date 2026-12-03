@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isHouseholdMember() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email in [
+          'dhivakarmohan111@gmail.com',
+          'praveenasmart27@gmail.com'
+        ];
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    match /categories/{catId} {
+      allow read, write: if isHouseholdMember();
+    }
+
+    match /transactions/{txnId} {
+      allow read, delete: if isHouseholdMember();
+      allow create, update: if isHouseholdMember()
+        && request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0
+        && request.resource.data.type in ['EXPENSE', 'INCOME']
+        && request.resource.data.paymentMode in ['UPI', 'CARD', 'CASH']
+        && request.resource.data.scope in ['SHARED', 'PERSONAL']
+        && isValidDateStr(request.resource.data.txnDate)
+        && isValidMonthKey(request.resource.data.monthKey)
+        && request.resource.data.loggedByEmail == request.auth.token.email;
+    }
+
+    match /recurring_templates/{tplId} {
+      allow read, write: if isHouseholdMember();
+    }
+
+    match /goals/{goalId} {
+      allow read, write: if isHouseholdMember();
+    }
+  }
+}
