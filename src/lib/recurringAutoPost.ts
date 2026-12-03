@@ -43,7 +43,6 @@ export async function postDueRecurringTransactions(user: User): Promise<number> 
       || !template.categoryId
       || (template.type !== 'expense' && template.type !== 'income')
       || !['UPI', 'CARD', 'CASH'].includes(template.paymentMode)
-      || !['SHARED', 'PERSONAL'].includes(template.scope)
     ) {
       throw new Error(`Recurring template "${template.name || template.id}" has invalid details.`)
     }
@@ -59,7 +58,6 @@ export async function postDueRecurringTransactions(user: User): Promise<number> 
       categoryId: template.categoryId,
       type: transactionType,
       paymentMode: template.paymentMode,
-      scope: template.scope,
       note: template.note ?? template.name,
       loggedByEmail: user.email,
       loggedByName: user.displayName?.trim() || user.email,

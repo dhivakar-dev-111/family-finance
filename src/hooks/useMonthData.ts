@@ -19,6 +19,7 @@ interface MonthData {
 
 interface MonthDataState {
   selectedMonth: string
+  loggedByEmail: string | null
   categories: Category[]
   transactions: Transaction[]
   categoriesReady: boolean
@@ -26,9 +27,10 @@ interface MonthDataState {
   error: string | null
 }
 
-function emptyMonthData(selectedMonth: string): MonthDataState {
+function emptyMonthData(selectedMonth: string, loggedByEmail: string | null): MonthDataState {
   return {
     selectedMonth,
+    loggedByEmail,
     categories: [],
     transactions: [],
     categoriesReady: false,
@@ -41,8 +43,12 @@ function timestampValue(timestamp: Timestamp | null | undefined): number {
   return timestamp?.toMillis() ?? 0
 }
 
-export function useMonthData(selectedMonth: string, enabled: boolean): MonthData {
-  const [data, setData] = useState<MonthDataState>(() => emptyMonthData(''))
+export function useMonthData(
+  selectedMonth: string,
+  enabled: boolean,
+  loggedByEmail: string | null,
+): MonthData {
+  const [data, setData] = useState<MonthDataState>(() => emptyMonthData('', null))
 
   useEffect(() => {
     if (!enabled) return
@@ -50,7 +56,11 @@ export function useMonthData(selectedMonth: string, enabled: boolean): MonthData
     const updateData = (update: (current: MonthDataState) => MonthDataState) => {
       if (!active) return
       setData((current) =>
-        update(current.selectedMonth === selectedMonth ? current : emptyMonthData(selectedMonth)),
+        update(
+          current.selectedMonth === selectedMonth && current.loggedByEmail === loggedByEmail
+            ? current
+            : emptyMonthData(selectedMonth, loggedByEmail),
+        ),
       )
     }
 
@@ -75,11 +85,15 @@ export function useMonthData(selectedMonth: string, enabled: boolean): MonthData
         }))
       },
     )
-    const unsubscribeTransactions = onSnapshot(
-      query(
+    const transactionsQuery = loggedByEmail
+      ? query(
         collection(db, 'transactions'),
         where('monthKey', '==', selectedMonth),
-      ),
+        where('loggedByEmail', '==', loggedByEmail),
+      )
+      : query(collection(db, 'transactions'), where('monthKey', '==', selectedMonth))
+    const unsubscribeTransactions = onSnapshot(
+      transactionsQuery,
       (snapshot) => {
         const monthTransactions = snapshot.docs.map((transactionDoc) => ({
           ...transactionDoc.data(),
@@ -110,12 +124,12 @@ export function useMonthData(selectedMonth: string, enabled: boolean): MonthData
       unsubscribeCategories()
       unsubscribeTransactions()
     }
-  }, [selectedMonth, enabled])
+  }, [selectedMonth, enabled, loggedByEmail])
 
   if (!enabled) {
     return { categories: [], transactions: [], loading: false, error: null }
   }
-  if (data.selectedMonth !== selectedMonth) {
+  if (data.selectedMonth !== selectedMonth || data.loggedByEmail !== loggedByEmail) {
     return { categories: [], transactions: [], loading: true, error: null }
   }
 

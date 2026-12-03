@@ -1,12 +1,11 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { addDoc, collection, doc, updateDoc } from 'firebase/firestore'
 import { Plus, Repeat, X } from 'lucide-react'
 import { db } from '../lib/firebase'
 import { formatINR, rupeesToPaise } from '../lib/format'
-import type { Category, Transaction } from '../types/finance'
+import { TransactionUserFilter } from './TransactionUserFilter'
+import type { Category, EntryFilterMode, Transaction } from '../types/finance'
 import { RecurringBillsManager } from './RecurringBillsManager'
-
-type BudgetFilter = 'all' | 'person'
 
 interface BudgetTabProps {
   categories: Category[]
@@ -14,11 +13,11 @@ interface BudgetTabProps {
   monthKey: string
   loading: boolean
   dataError: string | null
-}
-
-interface PersonOption {
-  email: string
-  name: string
+  filterMode: EntryFilterMode
+  onFilterModeChange: (mode: EntryFilterMode) => void
+  allowedEmails: string[]
+  personEmail: string
+  onPersonChange: (email: string) => void
 }
 
 export function BudgetTab({
@@ -27,9 +26,12 @@ export function BudgetTab({
   monthKey,
   loading,
   dataError,
+  filterMode,
+  onFilterModeChange,
+  allowedEmails,
+  personEmail,
+  onPersonChange,
 }: BudgetTabProps) {
-  const [filter, setFilter] = useState<BudgetFilter>('all')
-  const [personEmail, setPersonEmail] = useState('')
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
   const [newCategoryOpen, setNewCategoryOpen] = useState(false)
   const [recurringOpen, setRecurringOpen] = useState(false)
@@ -40,34 +42,15 @@ export function BudgetTab({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const people = useMemo<PersonOption[]>(() => {
-    const personMap = new Map<string, string>()
-    for (const transaction of transactions) {
-      if (transaction.loggedByEmail) {
-        personMap.set(
-          transaction.loggedByEmail,
-          transaction.loggedByName || transaction.loggedByEmail,
-        )
-      }
-    }
-    return Array.from(personMap, ([email, name]) => ({ email, name }))
-  }, [transactions])
-  const selectedPersonEmail = personEmail || people[0]?.email || ''
-
-  const filteredTransactions = useMemo(() => transactions.filter((transaction) => {
-    if (filter === 'person' && selectedPersonEmail && transaction.loggedByEmail !== selectedPersonEmail) {
-      return false
-    }
-    return true
-  }), [filter, selectedPersonEmail, transactions])
-
-  const spentPaise = filteredTransactions
+  const spentPaise = transactions
     .filter((transaction) => transaction.type === 'EXPENSE')
     .reduce((total, transaction) => total + transaction.amountPaise, 0)
-  const incomePaise = filteredTransactions
+  const incomePaise = transactions
     .filter((transaction) => transaction.type === 'INCOME')
     .reduce((total, transaction) => total + transaction.amountPaise, 0)
-  const expenseCategories = categories.filter((category) => category.type === 'expense')
+  const expenseCategories = categories.filter(
+    (category) => category.type === 'expense' && category.isActive !== false,
+  )
 
   if (recurringOpen) {
     return <RecurringBillsManager categories={categories} onBack={() => setRecurringOpen(false)} />
@@ -145,11 +128,6 @@ export function BudgetTab({
     }
   }
 
-  const filters: { value: BudgetFilter; label: string }[] = [
-    { value: 'all', label: 'All' },
-    { value: 'person', label: 'By Person' },
-  ]
-
   return (
     <section>
       <div className="mb-5 flex items-start justify-between gap-3">
@@ -166,39 +144,13 @@ export function BudgetTab({
         </button>
       </div>
 
-      <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
-        {filters.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-            className={`min-h-9 shrink-0 rounded-full border px-3 text-xs font-semibold ${
-              filter === value
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-white text-slate-600'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {filter === 'person' && (
-        <label className="mb-4 block text-xs font-medium text-slate-500">
-          Person
-          <select
-            value={selectedPersonEmail}
-            onChange={(event) => setPersonEmail(event.target.value)}
-            disabled={people.length === 0}
-            className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
-          >
-            {people.map((person) => (
-              <option key={person.email} value={person.email}>{person.name}</option>
-            ))}
-            {people.length === 0 && <option value="">No entries yet</option>}
-          </select>
-        </label>
-      )}
+      <TransactionUserFilter
+        mode={filterMode}
+        onModeChange={onFilterModeChange}
+        allowedEmails={allowedEmails}
+        personEmail={personEmail}
+        onPersonChange={onPersonChange}
+      />
 
       {dataError && (
         <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
@@ -233,7 +185,7 @@ export function BudgetTab({
       ) : (
         <div className="space-y-3">
           {expenseCategories.map((category) => {
-            const categorySpentPaise = filteredTransactions
+            const categorySpentPaise = transactions
               .filter((transaction) =>
                 transaction.type === 'EXPENSE' && transaction.categoryId === category.id,
               )
