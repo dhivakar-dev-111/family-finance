@@ -6,10 +6,13 @@ import { GoalsTab } from './components/GoalsTab'
 import { LoginScreen } from './components/LoginScreen'
 import { QuickAddTab } from './components/QuickAddTab'
 import { useAuth } from './context/useAuth'
+import { allowedHouseholdEmails } from './lib/household'
 import { getMonthKey, getTodayDateStr } from './lib/format'
 import { postDueRecurringTransactions } from './lib/recurringAutoPost'
+import { removeLegacyScopeFields } from './lib/removeLegacyScope'
 import { seedCategories } from './lib/seedCategories'
 import { useMonthData } from './hooks/useMonthData'
+import type { EntryFilterMode } from './types/finance'
 
 type Tab = 'Add' | 'Budget' | 'Goals'
 
@@ -29,11 +32,22 @@ function App() {
   const { user, status, signOutUser } = useAuth()
   const [activeTab, setActiveTab] = useState<Tab>('Add')
   const [monthKey, setMonthKey] = useState(() => getMonthKey(getTodayDateStr()))
+  const [filterMode, setFilterMode] = useState<EntryFilterMode>('self')
+  const [personEmail, setPersonEmail] = useState('')
   const [seedFailure, setSeedFailure] = useState<{ uid: string; message: string } | null>(null)
   const [recurringFailure, setRecurringFailure] = useState<{ uid: string; message: string } | null>(null)
+  const [scopeMigrationFailure, setScopeMigrationFailure] = useState<{ uid: string; message: string } | null>(null)
+  const selectedPersonEmail =
+    personEmail || user?.email || allowedHouseholdEmails[0] || ''
+  const transactionUserEmail = filterMode === 'all'
+    ? null
+    : filterMode === 'person'
+      ? selectedPersonEmail || user?.email || null
+      : user?.email ?? null
   const { categories, transactions, loading, error } = useMonthData(
     monthKey,
     status === 'authenticated',
+    transactionUserEmail,
   )
 
   useEffect(() => {
@@ -76,6 +90,31 @@ function App() {
   }, [status, user])
   const recurringError =
     recurringFailure && recurringFailure.uid === user?.uid ? recurringFailure.message : null
+  useEffect(() => {
+    if (status !== 'authenticated' || !user?.uid) return
+    const loggedByEmail = user.email
+    let isActive = true
+    const migration = loggedByEmail
+      ? removeLegacyScopeFields(loggedByEmail)
+      : Promise.reject(new Error('Your signed-in account email is unavailable.'))
+    void migration.catch((migrationError: unknown) => {
+      if (isActive) {
+        setScopeMigrationFailure({
+          uid: user.uid,
+          message: migrationError instanceof Error
+            ? migrationError.message
+            : 'Could not remove legacy transaction scope fields.',
+        })
+      }
+    })
+    return () => {
+      isActive = false
+    }
+  }, [status, user])
+  const scopeMigrationError =
+    scopeMigrationFailure && scopeMigrationFailure.uid === user?.uid
+      ? scopeMigrationFailure.message
+      : null
 
   if (status === 'loading') {
     return (
@@ -124,6 +163,7 @@ function App() {
               monthKey={monthKey}
               transactions={transactions}
               categories={categories}
+              loggedByEmail={transactionUserEmail}
             />
             <span
               aria-label={user.displayName || user.email || 'Signed-in user'}
@@ -143,10 +183,19 @@ function App() {
         </div>
       </header>
 
-      {recurringError && (
-        <p role="alert" className="mx-4 mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {recurringError}
-        </p>
+      {(recurringError || scopeMigrationError) && (
+        <div className="mx-4 mt-3 space-y-2">
+          {recurringError && (
+            <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              Recurring transaction sync failed: {recurringError}
+            </p>
+          )}
+          {scopeMigrationError && (
+            <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              Legacy scope migration failed: {scopeMigrationError}
+            </p>
+          )}
+        </div>
       )}
 
       <main className="px-5 py-7">
@@ -158,6 +207,11 @@ function App() {
             loading={loading}
             dataError={error}
             seedError={seedError}
+            filterMode={filterMode}
+            onFilterModeChange={setFilterMode}
+            allowedEmails={allowedHouseholdEmails}
+            personEmail={selectedPersonEmail}
+            onPersonChange={setPersonEmail}
           />
         )}
         {activeTab === 'Budget' && (
@@ -167,6 +221,11 @@ function App() {
             monthKey={monthKey}
             loading={loading}
             dataError={error}
+            filterMode={filterMode}
+            onFilterModeChange={setFilterMode}
+            allowedEmails={allowedHouseholdEmails}
+            personEmail={selectedPersonEmail}
+            onPersonChange={setPersonEmail}
           />
         )}
         {activeTab === 'Goals' && <GoalsTab />}

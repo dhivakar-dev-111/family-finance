@@ -14,15 +14,11 @@ import {
   type ReactNode,
 } from 'react'
 import { auth, googleProvider } from '../lib/firebase'
+import { allowedHouseholdEmails } from '../lib/household'
 import type { AuthStatus } from './auth-types'
 import { AuthContext } from './auth-context'
 
-const allowedEmails = new Set(
-  String(import.meta.env.VITE_ALLOWED_EMAILS ?? '')
-    .split(',')
-    .map((email: string) => email.trim().toLowerCase())
-    .filter(Boolean),
-)
+const allowedEmails = new Set(allowedHouseholdEmails)
 
 function getErrorCode(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {

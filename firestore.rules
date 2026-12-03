@@ -31,10 +31,15 @@ service cloud.firestore {
         && request.resource.data.amountPaise > 0
         && request.resource.data.type in ['EXPENSE', 'INCOME']
         && request.resource.data.paymentMode in ['UPI', 'CARD', 'CASH']
-        && request.resource.data.scope in ['SHARED', 'PERSONAL']
         && isValidDateStr(request.resource.data.txnDate)
         && isValidMonthKey(request.resource.data.monthKey)
         && request.resource.data.loggedByEmail == request.auth.token.email;
+      allow update: if isHouseholdMember()
+        && resource.data.loggedByEmail == request.auth.token.email
+        && request.resource.data.loggedByEmail == request.auth.token.email
+        && resource.data.scope in ['SHARED', 'PERSONAL']
+        && !request.resource.data.keys().hasAny(['scope'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scope']);
     }
 
     match /recurring_templates/{tplId} {

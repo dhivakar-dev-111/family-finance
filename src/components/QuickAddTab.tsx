@@ -2,6 +2,7 @@ import {
   Briefcase,
   Car,
   CircleDollarSign,
+  CreditCard,
   Heart,
   Home,
   IndianRupee,
@@ -24,8 +25,10 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../context/useAuth'
 import { db } from '../lib/firebase'
 import { formatINR, getMonthKey, getTodayDateStr, rupeesToPaise } from '../lib/format'
+import { TransactionUserFilter } from './TransactionUserFilter'
 import type {
   Category,
+  EntryFilterMode,
   PaymentMode,
   Transaction,
   TransactionType,
@@ -41,6 +44,7 @@ const categoryIcons: Record<string, LucideIcon> = {
   MoreHorizontal,
   Briefcase,
   CircleDollarSign,
+  CreditCard,
   IndianRupee,
   Receipt: IndianRupee,
 }
@@ -54,6 +58,11 @@ interface QuickAddTabProps {
   loading: boolean
   dataError: string | null
   seedError: string | null
+  filterMode: EntryFilterMode
+  onFilterModeChange: (mode: EntryFilterMode) => void
+  allowedEmails: string[]
+  personEmail: string
+  onPersonChange: (email: string) => void
 }
 
 interface TransactionGroup {
@@ -68,6 +77,11 @@ export function QuickAddTab({
   loading,
   dataError,
   seedError,
+  filterMode,
+  onFilterModeChange,
+  allowedEmails,
+  personEmail,
+  onPersonChange,
 }: QuickAddTabProps) {
   const { user } = useAuth()
   const [type, setType] = useState<TransactionType>('expense')
@@ -93,7 +107,9 @@ export function QuickAddTab({
     [categories, pendingCategory],
   )
   const availableCategories = useMemo(
-    () => categoriesWithPending.filter((category) => category.type === type),
+    () => categoriesWithPending.filter(
+      (category) => category.type === type && category.isActive !== false,
+    ),
     [categoriesWithPending, type],
   )
   const selectedCategory = availableCategories.find((category) => category.id === selectedCategoryId)
@@ -195,7 +211,6 @@ export function QuickAddTab({
         categoryId: selectedCategory.id,
         type: type === 'expense' ? 'EXPENSE' : 'INCOME',
         paymentMode,
-        scope: 'SHARED',
         note: note.trim(),
         loggedByEmail: user.email,
         loggedByName: user.displayName?.trim() || user.email.trim(),
@@ -435,6 +450,13 @@ export function QuickAddTab({
           <h3 id="recent-entries-heading" className="text-lg font-semibold text-slate-900">Recent Entries</h3>
           {loading && <span className="text-xs text-slate-500">Updating…</span>}
         </div>
+        <TransactionUserFilter
+          mode={filterMode}
+          onModeChange={onFilterModeChange}
+          allowedEmails={allowedEmails}
+          personEmail={personEmail}
+          onPersonChange={onPersonChange}
+        />
         {dataError ? (
           <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{dataError}</p>
         ) : transactionGroups.length === 0 ? (
@@ -472,7 +494,6 @@ export function QuickAddTab({
                           </p>
                           <div className="mt-1 flex flex-wrap gap-1">
                             <Badge>{transaction.paymentMode}</Badge>
-                            <Badge>{transaction.scope}</Badge>
                           </div>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">

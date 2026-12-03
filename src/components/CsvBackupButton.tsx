@@ -9,9 +9,15 @@ interface CsvBackupButtonProps {
   monthKey: string
   transactions: Transaction[]
   categories: Category[]
+  loggedByEmail: string | null
 }
 
-export function CsvBackupButton({ monthKey, transactions, categories }: CsvBackupButtonProps) {
+export function CsvBackupButton({
+  monthKey,
+  transactions,
+  categories,
+  loggedByEmail,
+}: CsvBackupButtonProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -26,7 +32,6 @@ export function CsvBackupButton({ monthKey, transactions, categories }: CsvBacku
       'Amount Paise',
       'Amount INR',
       'Payment Mode',
-      'Scope',
       'Note',
       'Logged By',
       'Logged By Email',
@@ -39,7 +44,6 @@ export function CsvBackupButton({ monthKey, transactions, categories }: CsvBacku
       String(transaction.amountPaise),
       formatINR(transaction.amountPaise),
       transaction.paymentMode,
-      transaction.scope,
       transaction.note ?? '',
       transaction.loggedByName,
       transaction.loggedByEmail,
@@ -64,11 +68,19 @@ export function CsvBackupButton({ monthKey, transactions, categories }: CsvBacku
     setBusy(true)
     setError(null)
     try {
-      const snapshot = await getDocs(query(
-        collection(db, 'transactions'),
-        where('monthKey', '>=', '2027-01'),
-        where('monthKey', '<=', '2027-12'),
-      ))
+      const transactionsCollection = collection(db, 'transactions')
+      const snapshot = await getDocs(loggedByEmail
+        ? query(
+          transactionsCollection,
+          where('loggedByEmail', '==', loggedByEmail),
+          where('monthKey', '>=', '2027-01'),
+          where('monthKey', '<=', '2027-12'),
+        )
+        : query(
+          transactionsCollection,
+          where('monthKey', '>=', '2027-01'),
+          where('monthKey', '<=', '2027-12'),
+        ))
       const rows = snapshot.docs.map((transactionDoc) => ({
         ...transactionDoc.data(),
         id: transactionDoc.id,

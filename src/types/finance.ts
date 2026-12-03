@@ -3,7 +3,7 @@ import type { Timestamp } from 'firebase/firestore'
 export type TransactionType = 'income' | 'expense'
 export type StoredTransactionType = 'INCOME' | 'EXPENSE'
 export type PaymentMode = 'UPI' | 'CARD' | 'CASH'
-export type TransactionScope = 'SHARED' | 'PERSONAL'
+export type EntryFilterMode = 'self' | 'all' | 'person'
 
 export interface Category {
   id: string
@@ -13,6 +13,7 @@ export interface Category {
   icon: string
   sortOrder: number
   monthlyLimitPaise?: number
+  isActive?: boolean
 }
 
 export interface Transaction {
@@ -23,7 +24,6 @@ export interface Transaction {
   categoryId: string
   type: StoredTransactionType
   paymentMode: PaymentMode
-  scope: TransactionScope
   loggedByEmail: string
   loggedByName: string
   note?: string
@@ -37,7 +37,6 @@ export interface RecurringTemplate {
   categoryId: string
   type: TransactionType
   paymentMode: PaymentMode
-  scope: TransactionScope
   dayOfMonth: number
   lastPostedMonth?: string
   note?: string

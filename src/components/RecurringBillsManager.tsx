@@ -7,12 +7,10 @@ import type {
   Category,
   PaymentMode,
   RecurringTemplate,
-  TransactionScope,
   TransactionType,
 } from '../types/finance'
 
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
-const scopes: TransactionScope[] = ['SHARED', 'PERSONAL']
 
 interface RecurringBillsManagerProps {
   categories: Category[]
@@ -29,13 +27,14 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
   const [categoryId, setCategoryId] = useState('')
   const [dayOfMonth, setDayOfMonth] = useState('1')
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI')
-  const [scope, setScope] = useState<TransactionScope>('SHARED')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const availableCategories = useMemo(
-    () => categories.filter((category) => category.type === type),
+    () => categories.filter(
+      (category) => category.type === type && category.isActive !== false,
+    ),
     [categories, type],
   )
   const selectedCategory = availableCategories.find((category) => category.id === categoryId)
@@ -87,7 +86,6 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
         categoryId: selectedCategory.id,
         type,
         paymentMode,
-        scope,
         dayOfMonth: parsedDay,
         lastPostedMonth: '',
         note: note.trim(),
@@ -157,7 +155,7 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
             Name
             <input required maxLength={70} value={name} onChange={(event) => setName(event.target.value)} placeholder="Rent, broadband, SIP…" className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900" />
           </label>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <label className="text-xs font-medium text-slate-500">
               Amount (₹)
               <input required inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900" />
@@ -184,7 +182,6 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
           </div>
           <div className="grid grid-cols-2 gap-3">
             <PillSelect label="Payment mode" value={paymentMode} options={paymentModes} onChange={setPaymentMode} />
-            <PillSelect label="Scope" value={scope} options={scopes} onChange={setScope} />
           </div>
           <label className="block text-xs font-medium text-slate-500">
             Note (optional)
@@ -212,7 +209,7 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900">{template.name}</p>
                   <p className="mt-1 text-xs text-slate-500">
-                    {categoryName} · Day {template.dayOfMonth} · {template.paymentMode} · {template.scope}
+                    {categoryName} · Day {template.dayOfMonth} · {template.paymentMode}
                   </p>
                   <p className="mt-1 text-sm font-medium tabular-nums text-slate-700">{formatINR(template.amountPaise)}</p>
                 </div>
