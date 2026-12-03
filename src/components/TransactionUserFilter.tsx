@@ -1,6 +1,7 @@
 import type { EntryFilterMode } from '../types/finance'
 
 interface TransactionUserFilterProps {
+  label?: string
   mode: EntryFilterMode
   onModeChange: (mode: EntryFilterMode) => void
   allowedEmails: string[]
@@ -9,6 +10,7 @@ interface TransactionUserFilterProps {
 }
 
 export function TransactionUserFilter({
+  label = 'Show transactions',
   mode,
   onModeChange,
   allowedEmails,
@@ -18,7 +20,7 @@ export function TransactionUserFilter({
   return (
     <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
       <label className="text-xs font-medium text-slate-500">
-        Show transactions
+        {label}
         <select
           value={mode}
           onChange={(event) => onModeChange(event.target.value as EntryFilterMode)}
