@@ -20,11 +20,13 @@ import {
   deleteDoc,
   doc,
   serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../context/useAuth'
 import { db } from '../lib/firebase'
 import { formatINR, getMonthKey, getTodayDateStr, rupeesToPaise } from '../lib/format'
+import { TransactionHistoryPage } from './TransactionHistoryPage'
 import { TransactionUserFilter } from './TransactionUserFilter'
 import type {
   Category,
@@ -99,6 +101,8 @@ export function QuickAddTab({
   const [formError, setFormError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
 
   const categoriesWithPending = useMemo(
     () => pendingCategory && !categories.some((category) => category.id === pendingCategory.id)
@@ -108,12 +112,14 @@ export function QuickAddTab({
   )
   const availableCategories = useMemo(
     () => categoriesWithPending.filter(
-      (category) => category.type === type && category.isActive !== false,
+      (category) =>
+        category.type === type
+        && (category.isActive !== false || category.id === editingTransaction?.categoryId),
     ),
-    [categoriesWithPending, type],
+    [categoriesWithPending, editingTransaction?.categoryId, type],
   )
   const selectedCategory = availableCategories.find((category) => category.id === selectedCategoryId)
-    ?? availableCategories[0]
+    ?? (editingTransaction ? undefined : availableCategories[0])
 
   useEffect(() => {
     if (!toast) return
@@ -123,7 +129,7 @@ export function QuickAddTab({
 
   const transactionGroups = useMemo<TransactionGroup[]>(() => {
     const groups = new Map<string, Transaction[]>()
-    for (const transaction of transactions) {
+    for (const transaction of transactions.slice(0, 5)) {
       const group = groups.get(transaction.txnDate) ?? []
       group.push(transaction)
       groups.set(transaction.txnDate, group)
@@ -178,6 +184,30 @@ export function QuickAddTab({
     }
   }
 
+  function startEditingTransaction(transaction: Transaction) {
+    if (transaction.type !== 'EXPENSE' || transaction.loggedByEmail !== user?.email) return
+
+    setEditingTransaction(transaction)
+    setType('expense')
+    setAmount(String(transaction.amountPaise / 100))
+    setSelectedCategoryId(transaction.categoryId)
+    setPaymentMode(transaction.paymentMode)
+    setNote(transaction.note ?? '')
+    setTxnDate(transaction.txnDate)
+    setFormError(null)
+    setToast(null)
+    setHistoryOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function cancelEditingTransaction() {
+    setEditingTransaction(null)
+    setAmount('')
+    setNote('')
+    setTxnDate(getTodayDateStr())
+    setFormError(null)
+  }
+
   async function saveTransaction() {
     setFormError(null)
     setToast(null)
@@ -204,23 +234,39 @@ export function QuickAddTab({
 
     setSaving(true)
     try {
-      await addDoc(collection(db, 'transactions'), {
+      const transactionData = {
         amountPaise,
         txnDate,
         monthKey: getMonthKey(txnDate),
         categoryId: selectedCategory.id,
-        type: type === 'expense' ? 'EXPENSE' : 'INCOME',
+        type: editingTransaction || type === 'expense' ? 'EXPENSE' : 'INCOME',
         paymentMode,
         note: note.trim(),
-        loggedByEmail: user.email,
-        loggedByName: user.displayName?.trim() || user.email.trim(),
-        createdAt: serverTimestamp(),
-      })
+      }
+      if (editingTransaction) {
+        if (
+          editingTransaction.type !== 'EXPENSE'
+          || editingTransaction.loggedByEmail !== user.email
+        ) {
+          setFormError('Only your own expenses can be edited.')
+          return
+        }
+        await updateDoc(doc(db, 'transactions', editingTransaction.id), transactionData)
+      } else {
+        await addDoc(collection(db, 'transactions'), {
+          ...transactionData,
+          loggedByEmail: user.email,
+          loggedByName: user.displayName?.trim() || user.email.trim(),
+          createdAt: serverTimestamp(),
+        })
+      }
+      const savedType = editingTransaction ? 'Expense' : type === 'expense' ? 'Expense' : 'Income'
+      setEditingTransaction(null)
       setAmount('')
       setNote('')
       setTxnDate(getTodayDateStr())
       setFormError(null)
-      setToast(`${type === 'expense' ? 'Expense' : 'Income'} saved`)
+      setToast(editingTransaction ? `${savedType} updated` : `${savedType} saved`)
     } catch (error: unknown) {
       setFormError(error instanceof Error ? error.message : 'Could not save this transaction.')
     } finally {
@@ -248,31 +294,62 @@ export function QuickAddTab({
     }
   }
 
+  if (historyOpen) {
+    return (
+      <TransactionHistoryPage
+        categories={categories}
+        transactions={transactions}
+        monthKey={monthKey}
+        loading={loading}
+        dataError={dataError}
+        actionError={formError}
+        filterMode={filterMode}
+        onFilterModeChange={onFilterModeChange}
+        allowedEmails={allowedEmails}
+        personEmail={personEmail}
+        onPersonChange={onPersonChange}
+        currentUserEmail={user?.email ?? null}
+        deletingId={deletingId}
+        onBack={() => setHistoryOpen(false)}
+        onEdit={startEditingTransaction}
+        onDelete={(transaction) => void deleteTransaction(transaction)}
+      />
+    )
+  }
+
   return (
     <section>
       <div className="mb-5">
         <p className="text-sm font-medium text-slate-500">{monthKey}</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Add transaction</h2>
+        <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+          {editingTransaction ? 'Edit expense' : 'Add transaction'}
+        </h2>
       </div>
 
       <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="group" aria-label="Transaction type">
-          {(['expense', 'income'] as const).map((transactionType) => (
-            <button
-              key={transactionType}
-              type="button"
-              aria-pressed={type === transactionType}
-              onClick={() => setType(transactionType)}
-              className={`min-h-11 rounded-lg text-sm font-semibold capitalize transition ${
-                type === transactionType
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {transactionType}
-            </button>
-          ))}
-        </div>
+        {editingTransaction ? (
+          <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-medium text-blue-800">
+            Updating your expense entry
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="group" aria-label="Transaction type">
+            {(['expense', 'income'] as const).map((transactionType) => (
+              <button
+                key={transactionType}
+                type="button"
+                aria-pressed={type === transactionType}
+                onClick={() => setType(transactionType)}
+                className={`min-h-11 rounded-lg text-sm font-semibold capitalize transition ${
+                  type === transactionType
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {transactionType}
+              </button>
+            ))}
+          </div>
+        )}
 
         <label htmlFor="transaction-amount" className="mt-5 block text-center text-xs font-medium text-slate-500">
           Amount
@@ -387,8 +464,18 @@ export function QuickAddTab({
           onClick={() => void saveTransaction()}
           className="mt-4 min-h-12 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
         >
-          {saving ? 'Saving…' : `Save ${type === 'expense' ? 'Expense' : 'Income'}`}
+          {saving ? 'Saving…' : editingTransaction ? 'Save changes' : `Save ${type === 'expense' ? 'Expense' : 'Income'}`}
         </button>
+        {editingTransaction && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={cancelEditingTransaction}
+            className="mt-2 min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"
+          >
+            Cancel editing
+          </button>
+        )}
       </div>
 
       {toast && (
@@ -446,8 +533,17 @@ export function QuickAddTab({
       )}
 
       <section className="mt-8" aria-labelledby="recent-entries-heading">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <h3 id="recent-entries-heading" className="text-lg font-semibold text-slate-900">Recent Entries</h3>
+          {transactions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+            >
+              View monthly list
+            </button>
+          )}
           {loading && <span className="text-xs text-slate-500">Updating…</span>}
         </div>
         <TransactionUserFilter

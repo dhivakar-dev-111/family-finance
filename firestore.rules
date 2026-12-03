@@ -24,6 +24,23 @@ service cloud.firestore {
       allow read, write: if isHouseholdMember();
     }
 
+    match /category_budgets/{budgetId} {
+      allow read: if isHouseholdMember();
+      allow create: if isHouseholdMember()
+        && request.resource.data.loggedByEmail == request.auth.token.email
+        && request.resource.data.categoryId is string
+        && request.resource.data.monthlyLimitPaise is int
+        && request.resource.data.monthlyLimitPaise > 0;
+      allow update: if isHouseholdMember()
+        && resource.data.loggedByEmail == request.auth.token.email
+        && request.resource.data.loggedByEmail == request.auth.token.email
+        && request.resource.data.categoryId == resource.data.categoryId
+        && request.resource.data.monthlyLimitPaise is int
+        && request.resource.data.monthlyLimitPaise > 0;
+      allow delete: if isHouseholdMember()
+        && resource.data.loggedByEmail == request.auth.token.email;
+    }
+
     match /transactions/{txnId} {
       allow read, delete: if isHouseholdMember();
       allow create, update: if isHouseholdMember()

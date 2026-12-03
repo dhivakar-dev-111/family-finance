@@ -16,6 +16,13 @@ export interface Category {
   isActive?: boolean
 }
 
+export interface CategoryBudget {
+  id: string
+  categoryId: string
+  loggedByEmail: string
+  monthlyLimitPaise: number
+}
+
 export interface Transaction {
   id: string
   amountPaise: number

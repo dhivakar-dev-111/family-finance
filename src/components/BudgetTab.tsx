@@ -1,11 +1,20 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { addDoc, collection, doc, updateDoc } from 'firebase/firestore'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { collection, doc, onSnapshot, query, where, writeBatch } from 'firebase/firestore'
 import { Plus, Repeat, X } from 'lucide-react'
+import { useAuth } from '../context/useAuth'
 import { db } from '../lib/firebase'
+import { copyLegacyCategoryBudgets, getCategoryBudgetDocumentId } from '../lib/budgets'
 import { formatINR, rupeesToPaise } from '../lib/format'
 import { TransactionUserFilter } from './TransactionUserFilter'
-import type { Category, EntryFilterMode, Transaction } from '../types/finance'
+import type { Category, CategoryBudget, EntryFilterMode, Transaction } from '../types/finance'
 import { RecurringBillsManager } from './RecurringBillsManager'
+
+interface BudgetSnapshot {
+  ownerEmail: string | null
+  budgets: CategoryBudget[]
+  ready: boolean
+  error: string | null
+}
 
 interface BudgetTabProps {
   categories: Category[]
@@ -32,15 +41,123 @@ export function BudgetTab({
   personEmail,
   onPersonChange,
 }: BudgetTabProps) {
+  const { user } = useAuth()
+  const currentUserEmail = user?.email ?? null
+  const selectedBudgetOwnerEmail = filterMode === 'self'
+    ? currentUserEmail
+    : filterMode === 'person'
+      ? personEmail.toLowerCase() === currentUserEmail?.toLowerCase()
+        ? currentUserEmail
+        : personEmail
+      : null
+  const canEditSelectedBudget = Boolean(
+    currentUserEmail
+    && selectedBudgetOwnerEmail?.toLowerCase() === currentUserEmail.toLowerCase(),
+  )
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
+  const [nameOnlyEdit, setNameOnlyEdit] = useState(false)
   const [newCategoryOpen, setNewCategoryOpen] = useState(false)
   const [recurringOpen, setRecurringOpen] = useState(false)
   const [budgetInput, setBudgetInput] = useState('')
   const [categoryName, setCategoryName] = useState('')
+  const [editingCategoryName, setEditingCategoryName] = useState('')
   const [newCategoryBudget, setNewCategoryBudget] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [budgetSnapshot, setBudgetSnapshot] = useState<BudgetSnapshot>({
+    ownerEmail: null,
+    budgets: [],
+    ready: false,
+    error: null,
+  })
+  const [budgetMigration, setBudgetMigration] = useState<{
+    ownerEmail: string | null
+    error: string | null
+  }>({ ownerEmail: null, error: null })
+  const migrationStartedFor = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedBudgetOwnerEmail) return
+    return onSnapshot(
+      query(
+        collection(db, 'category_budgets'),
+        where('loggedByEmail', '==', selectedBudgetOwnerEmail),
+      ),
+      (snapshot) => {
+        const budgets = snapshot.docs.map((budgetDoc) => {
+          const data = budgetDoc.data()
+          return {
+            id: budgetDoc.id,
+            categoryId: String(data.categoryId ?? ''),
+            loggedByEmail: String(data.loggedByEmail ?? ''),
+            monthlyLimitPaise: Number(data.monthlyLimitPaise ?? 0),
+          }
+        })
+        setBudgetSnapshot({
+          ownerEmail: selectedBudgetOwnerEmail,
+          budgets,
+          ready: true,
+          error: null,
+        })
+      },
+      (snapshotError) => {
+        setBudgetSnapshot({
+          ownerEmail: selectedBudgetOwnerEmail,
+          budgets: [],
+          ready: true,
+          error: snapshotError.message,
+        })
+      },
+    )
+  }, [selectedBudgetOwnerEmail])
+
+  useEffect(() => {
+    const categoryBudgetKey = categories
+      .map((category) => `${category.id}:${category.monthlyLimitPaise ?? ''}`)
+      .sort()
+      .join('|')
+    const migrationKey = `${currentUserEmail ?? ''}:${categoryBudgetKey}`
+    if (
+      loading
+      || !currentUserEmail
+      || migrationStartedFor.current === migrationKey
+    ) {
+      return
+    }
+
+    migrationStartedFor.current = migrationKey
+    let active = true
+    void copyLegacyCategoryBudgets(categories, currentUserEmail)
+      .then(() => {
+        if (active) setBudgetMigration({ ownerEmail: currentUserEmail, error: null })
+      })
+      .catch((migrationError: unknown) => {
+        if (active) {
+          setBudgetMigration({
+            ownerEmail: currentUserEmail,
+            error: migrationError instanceof Error
+              ? migrationError.message
+              : 'Could not copy existing category budgets to your account.',
+          })
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [categories, currentUserEmail, loading])
+
+  const budgetsReady = Boolean(
+    selectedBudgetOwnerEmail
+    && budgetSnapshot.ownerEmail === selectedBudgetOwnerEmail
+    && budgetSnapshot.ready,
+  )
+  const canManageBudgets = canEditSelectedBudget && budgetsReady && !budgetSnapshot.error
+  const selectedBudgets = budgetsReady ? budgetSnapshot.budgets : []
+  const selectedBudgetError = budgetsReady ? budgetSnapshot.error : null
+  const budgetMigrationError = budgetMigration.ownerEmail === currentUserEmail
+    ? budgetMigration.error
+    : null
 
   const spentPaise = transactions
     .filter((transaction) => transaction.type === 'EXPENSE')
@@ -51,36 +168,83 @@ export function BudgetTab({
   const expenseCategories = categories.filter(
     (category) => category.type === 'expense' && category.isActive !== false,
   )
+  const incomeCategories = categories.filter(
+    (category) => category.type === 'income' && category.isActive !== false,
+  )
 
   if (recurringOpen) {
     return <RecurringBillsManager categories={categories} onBack={() => setRecurringOpen(false)} />
   }
 
-  function openBudgetEditor(category: Category) {
+  function openCategoryEditor(category: Category, nameOnly = false) {
+    if (!nameOnly && category.type === 'expense' && !canManageBudgets) return
     setEditingCategory(category)
-    setBudgetInput(
-      category.monthlyLimitPaise ? String(category.monthlyLimitPaise / 100) : '',
-    )
+    setNameOnlyEdit(nameOnly)
+    setEditingCategoryName(category.name)
+    const categoryBudget = selectedBudgets.find((budget) => budget.categoryId === category.id)
+    setBudgetInput(categoryBudget ? String(categoryBudget.monthlyLimitPaise / 100) : '')
     setError(null)
   }
 
-  async function saveBudget(event: FormEvent<HTMLFormElement>) {
+  async function saveCategoryChanges(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editingCategory) return
     setError(null)
-    let monthlyLimitPaise: number
-    try {
-      monthlyLimitPaise = rupeesToPaise(budgetInput)
-    } catch (validationError: unknown) {
-      setError(validationError instanceof Error ? validationError.message : 'Enter a valid budget.')
+    const trimmedName = editingCategoryName.trim()
+    if (!trimmedName) {
+      setError('Enter a category name.')
       return
+    }
+    if (categories.some((category) =>
+      category.id !== editingCategory.id
+      && category.type === editingCategory.type
+      && category.name.toLowerCase() === trimmedName.toLowerCase(),
+    )) {
+      setError('A category with this name already exists.')
+      return
+    }
+
+    const shouldUpdateBudget = editingCategory.type === 'expense' && !nameOnlyEdit
+    if (shouldUpdateBudget && (!canManageBudgets || !currentUserEmail)) {
+      setError('Select your own budget to edit its monthly limit.')
+      return
+    }
+
+    let monthlyLimitPaise: number | null = null
+    if (shouldUpdateBudget) {
+      try {
+        monthlyLimitPaise = rupeesToPaise(budgetInput)
+      } catch (validationError: unknown) {
+        setError(validationError instanceof Error ? validationError.message : 'Enter a valid budget.')
+        return
+      }
     }
 
     setSaving(true)
     try {
-      await updateDoc(doc(db, 'categories', editingCategory.id), { monthlyLimitPaise })
+      const batch = writeBatch(db)
+      let hasChanges = false
+      if (trimmedName !== editingCategory.name) {
+        batch.update(doc(db, 'categories', editingCategory.id), { name: trimmedName })
+        hasChanges = true
+      }
+      if (shouldUpdateBudget && monthlyLimitPaise !== null && currentUserEmail) {
+        const budgetRef = doc(
+          db,
+          'category_budgets',
+          getCategoryBudgetDocumentId(currentUserEmail, editingCategory.id),
+        )
+        batch.set(budgetRef, {
+          categoryId: editingCategory.id,
+          loggedByEmail: currentUserEmail,
+          monthlyLimitPaise,
+        })
+        hasChanges = true
+      }
+      if (hasChanges) await batch.commit()
       setEditingCategory(null)
-      setNotice('Monthly budget updated')
+      setNameOnlyEdit(false)
+      setNotice(shouldUpdateBudget ? 'Personal budget updated' : 'Category name updated')
     } catch (saveError: unknown) {
       setError(saveError instanceof Error ? saveError.message : 'Could not update this budget.')
     } finally {
@@ -90,6 +254,10 @@ export function BudgetTab({
 
   async function saveCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!currentUserEmail || !canManageBudgets) {
+      setError('Select your own budget to add a category and set its limit.')
+      return
+    }
     const trimmedName = categoryName.trim()
     if (!trimmedName) return
     setError(null)
@@ -109,14 +277,26 @@ export function BudgetTab({
     setSaving(true)
     try {
       const sortOrder = Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
-      await addDoc(collection(db, 'categories'), {
+      const categoryRef = doc(collection(db, 'categories'))
+      const budgetRef = doc(
+        db,
+        'category_budgets',
+        getCategoryBudgetDocumentId(currentUserEmail, categoryRef.id),
+      )
+      const batch = writeBatch(db)
+      batch.set(categoryRef, {
         name: trimmedName,
         type: 'expense',
         color: 'slate',
         icon: 'Tag',
         sortOrder,
+      })
+      batch.set(budgetRef, {
+        categoryId: categoryRef.id,
+        loggedByEmail: currentUserEmail,
         monthlyLimitPaise,
       })
+      await batch.commit()
       setCategoryName('')
       setNewCategoryBudget('')
       setNewCategoryOpen(false)
@@ -145,6 +325,7 @@ export function BudgetTab({
       </div>
 
       <TransactionUserFilter
+        label="Show budget for"
         mode={filterMode}
         onModeChange={onFilterModeChange}
         allowedEmails={allowedEmails}
@@ -166,19 +347,42 @@ export function BudgetTab({
 
       <div className="mb-3 mt-8 flex items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-slate-900">Category budgets</h3>
-        <button
-          type="button"
-          onClick={() => {
-            setError(null)
-            setNewCategoryOpen(true)
-          }}
-          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
-        >
-          <Plus aria-hidden="true" size={16} /> Add Category
-        </button>
+        {canManageBudgets && (
+          <button
+            type="button"
+            onClick={() => {
+              setError(null)
+              setNewCategoryOpen(true)
+            }}
+            className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+          >
+            <Plus aria-hidden="true" size={16} /> Add Category
+          </button>
+        )}
       </div>
+      {filterMode === 'person' && !canEditSelectedBudget && (
+        <p className="mb-3 text-xs text-slate-500">Viewing another household member’s budgets (read-only).</p>
+      )}
       {loading && <p className="mb-2 text-xs text-slate-500">Updating transactions…</p>}
-      {expenseCategories.length === 0 ? (
+      {budgetMigrationError && (
+        <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          Could not copy existing budgets to your account: {budgetMigrationError}
+        </p>
+      )}
+      {selectedBudgetError && (
+        <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          Could not load this person’s budgets: {selectedBudgetError}
+        </p>
+      )}
+      {filterMode === 'all' ? (
+        <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">
+          Choose My entries or Specific person to view category budgets. All users keeps the totals above but hides personal budgets.
+        </p>
+      ) : !budgetsReady ? (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">
+          Loading personal budgets…
+        </p>
+      ) : expenseCategories.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-sm text-slate-500">
           No expense categories yet.
         </p>
@@ -190,7 +394,9 @@ export function BudgetTab({
                 transaction.type === 'EXPENSE' && transaction.categoryId === category.id,
               )
               .reduce((total, transaction) => total + transaction.amountPaise, 0)
-            const monthlyLimitPaise = category.monthlyLimitPaise ?? 0
+            const monthlyLimitPaise = selectedBudgets.find(
+              (budget) => budget.categoryId === category.id,
+            )?.monthlyLimitPaise ?? 0
             const percentage = monthlyLimitPaise > 0
               ? categorySpentPaise / monthlyLimitPaise * 100
               : 0
@@ -208,13 +414,25 @@ export function BudgetTab({
                       {formatINR(categorySpentPaise)} spent / {monthlyLimitPaise > 0 ? formatINR(monthlyLimitPaise) : 'No limit set'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openBudgetEditor(category)}
-                    className="min-h-8 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                  >
-                    Edit Budget
-                  </button>
+                  <div className="flex shrink-0 items-center">
+                    <button
+                      type="button"
+                      onClick={() => openCategoryEditor(category, true)}
+                      className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                    >
+                      Edit Name
+                    </button>
+                    {canEditSelectedBudget && (
+                      <button
+                        type="button"
+                        onClick={() => openCategoryEditor(category)}
+                        className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                        disabled={!canManageBudgets}
+                      >
+                        Edit Category
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div
                   className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"
@@ -238,6 +456,31 @@ export function BudgetTab({
         </div>
       )}
 
+      {incomeCategories.length > 0 && (
+        <section className="mt-8" aria-labelledby="income-categories-heading">
+          <h3 id="income-categories-heading" className="mb-3 text-lg font-semibold text-slate-900">
+            Income categories
+          </h3>
+          <div className="space-y-2">
+            {incomeCategories.map((category) => (
+              <article
+                key={category.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+              >
+                <p className="truncate text-sm font-medium text-slate-800">{category.name}</p>
+                <button
+                  type="button"
+                  onClick={() => openCategoryEditor(category, true)}
+                  className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                >
+                  Edit Name
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       {(error || notice) && (
         <p role={error ? 'alert' : 'status'} className={`mt-4 rounded-lg px-3 py-2 text-sm ${error ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>
           {error || notice}
@@ -245,15 +488,31 @@ export function BudgetTab({
       )}
 
       {editingCategory && (
-        <Modal title={`Edit ${editingCategory.name} budget`} onClose={() => setEditingCategory(null)}>
-          <form onSubmit={(event) => void saveBudget(event)} className="space-y-4">
+        <Modal
+          title={nameOnlyEdit ? `Rename ${editingCategory.name}` : `Edit ${editingCategory.name}`}
+          onClose={() => setEditingCategory(null)}
+        >
+          <form onSubmit={(event) => void saveCategoryChanges(event)} className="space-y-4">
             <label className="block text-xs font-medium text-slate-500">
-              Monthly limit (₹)
-              <input autoFocus required inputMode="decimal" value={budgetInput} onChange={(event) => setBudgetInput(event.target.value)} className="mt-1 min-h-12 w-full rounded-xl border border-slate-200 px-3 text-lg text-slate-900" />
+              Category name
+              <input
+                autoFocus
+                required
+                maxLength={40}
+                value={editingCategoryName}
+                onChange={(event) => setEditingCategoryName(event.target.value)}
+                className="mt-1 min-h-12 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-900"
+              />
             </label>
+            {editingCategory.type === 'expense' && !nameOnlyEdit && (
+              <label className="block text-xs font-medium text-slate-500">
+                Monthly limit (₹)
+                <input required inputMode="decimal" value={budgetInput} onChange={(event) => setBudgetInput(event.target.value)} className="mt-1 min-h-12 w-full rounded-xl border border-slate-200 px-3 text-lg text-slate-900" />
+              </label>
+            )}
             {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
             <button type="submit" disabled={saving} className="min-h-11 w-full rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white disabled:bg-slate-300">
-              {saving ? 'Saving…' : 'Save Budget'}
+              {saving ? 'Saving…' : nameOnlyEdit ? 'Save Name' : 'Save Category'}
             </button>
           </form>
         </Modal>
