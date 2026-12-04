@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { collection, doc, onSnapshot, query, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, onSnapshot, query, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { Plus, Repeat, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import { db } from '../lib/firebase'
 import { copyLegacyCategoryBudgets, getCategoryBudgetDocumentId } from '../lib/budgets'
+import { getCategoryIconName } from '../lib/categoryIcons'
 import { formatINR, rupeesToPaise } from '../lib/format'
 import { TransactionUserFilter } from './TransactionUserFilter'
 import type { Category, CategoryBudget, EntryFilterMode, Transaction } from '../types/finance'
@@ -55,7 +56,6 @@ export function BudgetTab({
     && selectedBudgetOwnerEmail?.toLowerCase() === currentUserEmail.toLowerCase(),
   )
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
-  const [nameOnlyEdit, setNameOnlyEdit] = useState(false)
   const [newCategoryOpen, setNewCategoryOpen] = useState(false)
   const [recurringOpen, setRecurringOpen] = useState(false)
   const [budgetInput, setBudgetInput] = useState('')
@@ -176,10 +176,9 @@ export function BudgetTab({
     return <RecurringBillsManager categories={categories} onBack={() => setRecurringOpen(false)} />
   }
 
-  function openCategoryEditor(category: Category, nameOnly = false) {
-    if (!nameOnly && category.type === 'expense' && !canManageBudgets) return
+  function openCategoryEditor(category: Category) {
+    if (category.type === 'expense' && !canManageBudgets) return
     setEditingCategory(category)
-    setNameOnlyEdit(nameOnly)
     setEditingCategoryName(category.name)
     const categoryBudget = selectedBudgets.find((budget) => budget.categoryId === category.id)
     setBudgetInput(categoryBudget ? String(categoryBudget.monthlyLimitPaise / 100) : '')
@@ -204,7 +203,7 @@ export function BudgetTab({
       return
     }
 
-    const shouldUpdateBudget = editingCategory.type === 'expense' && !nameOnlyEdit
+    const shouldUpdateBudget = editingCategory.type === 'expense'
     if (shouldUpdateBudget && (!canManageBudgets || !currentUserEmail)) {
       setError('Select your own budget to edit its monthly limit.')
       return
@@ -243,10 +242,33 @@ export function BudgetTab({
       }
       if (hasChanges) await batch.commit()
       setEditingCategory(null)
-      setNameOnlyEdit(false)
       setNotice(shouldUpdateBudget ? 'Personal budget updated' : 'Category name updated')
     } catch (saveError: unknown) {
       setError(saveError instanceof Error ? saveError.message : 'Could not update this budget.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteCategory(category: Category) {
+    if (!currentUserEmail || !canManageBudgets) {
+      setError('Select your own budget to delete a category.')
+      return
+    }
+    if (!window.confirm(
+      `Delete "${category.name}"? It will be hidden from new entries, but existing transactions will keep it.`,
+    )) {
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await updateDoc(doc(db, 'categories', category.id), { isActive: false })
+      setNotice(`${category.name} category deleted`)
+    } catch (deleteError: unknown) {
+      setError(deleteError instanceof Error ? deleteError.message : 'Could not delete this category.')
     } finally {
       setSaving(false)
     }
@@ -269,28 +291,48 @@ export function BudgetTab({
       setError(validationError instanceof Error ? validationError.message : 'Enter a valid budget.')
       return
     }
-    if (categories.some((category) => category.name.toLowerCase() === trimmedName.toLowerCase())) {
+    const archivedCategory = categories.find(
+      (category) =>
+        category.type === 'expense'
+        && category.isActive === false
+        && category.name.toLowerCase() === trimmedName.toLowerCase(),
+    )
+    if (categories.some((category) =>
+      category.name.toLowerCase() === trimmedName.toLowerCase()
+      && category.id !== archivedCategory?.id,
+    )) {
       setError('A category with this name already exists.')
       return
     }
 
     setSaving(true)
     try {
-      const sortOrder = Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
-      const categoryRef = doc(collection(db, 'categories'))
+      const sortOrder = archivedCategory?.sortOrder
+        ?? Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
+      const categoryRef = archivedCategory
+        ? doc(db, 'categories', archivedCategory.id)
+        : doc(collection(db, 'categories'))
       const budgetRef = doc(
         db,
         'category_budgets',
         getCategoryBudgetDocumentId(currentUserEmail, categoryRef.id),
       )
       const batch = writeBatch(db)
-      batch.set(categoryRef, {
-        name: trimmedName,
-        type: 'expense',
-        color: 'slate',
-        icon: 'Tag',
-        sortOrder,
-      })
+      if (archivedCategory) {
+        batch.update(categoryRef, {
+          name: trimmedName,
+          icon: getCategoryIconName(trimmedName),
+          isActive: true,
+        })
+      } else {
+        batch.set(categoryRef, {
+          name: trimmedName,
+          type: 'expense',
+          color: 'slate',
+          icon: getCategoryIconName(trimmedName),
+          sortOrder,
+        })
+      }
       batch.set(budgetRef, {
         categoryId: categoryRef.id,
         loggedByEmail: currentUserEmail,
@@ -300,7 +342,7 @@ export function BudgetTab({
       setCategoryName('')
       setNewCategoryBudget('')
       setNewCategoryOpen(false)
-      setNotice('Category added')
+      setNotice(archivedCategory ? 'Category restored' : 'Category added')
     } catch (saveError: unknown) {
       setError(saveError instanceof Error ? saveError.message : 'Could not add this category.')
     } finally {
@@ -414,23 +456,27 @@ export function BudgetTab({
                       {formatINR(categorySpentPaise)} spent / {monthlyLimitPaise > 0 ? formatINR(monthlyLimitPaise) : 'No limit set'}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center">
-                    <button
-                      type="button"
-                      onClick={() => openCategoryEditor(category, true)}
-                      className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                    >
-                      Edit Name
-                    </button>
+                  <div className="flex shrink-0 items-center gap-1">
                     {canEditSelectedBudget && (
-                      <button
-                        type="button"
-                        onClick={() => openCategoryEditor(category)}
-                        className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                        disabled={!canManageBudgets}
-                      >
-                        Edit Category
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openCategoryEditor(category)}
+                          className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                          disabled={!canManageBudgets || saving}
+                        >
+                          Edit Category
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteCategory(category)}
+                          aria-label={`Delete ${category.name} category`}
+                          className="min-h-8 rounded-lg px-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          disabled={!canManageBudgets || saving}
+                        >
+                          Delete
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -468,13 +514,17 @@ export function BudgetTab({
                 className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
               >
                 <p className="truncate text-sm font-medium text-slate-800">{category.name}</p>
-                <button
-                  type="button"
-                  onClick={() => openCategoryEditor(category, true)}
-                  className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                >
-                  Edit Name
-                </button>
+                {canEditSelectedBudget && (
+                  <button
+                    type="button"
+                    onClick={() => void deleteCategory(category)}
+                    aria-label={`Delete ${category.name} category`}
+                    className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    disabled={!canManageBudgets || saving}
+                  >
+                    Delete
+                  </button>
+                )}
               </article>
             ))}
           </div>
@@ -489,7 +539,7 @@ export function BudgetTab({
 
       {editingCategory && (
         <Modal
-          title={nameOnlyEdit ? `Rename ${editingCategory.name}` : `Edit ${editingCategory.name}`}
+          title={`Edit ${editingCategory.name}`}
           onClose={() => setEditingCategory(null)}
         >
           <form onSubmit={(event) => void saveCategoryChanges(event)} className="space-y-4">
@@ -504,7 +554,7 @@ export function BudgetTab({
                 className="mt-1 min-h-12 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-900"
               />
             </label>
-            {editingCategory.type === 'expense' && !nameOnlyEdit && (
+            {editingCategory.type === 'expense' && (
               <label className="block text-xs font-medium text-slate-500">
                 Monthly limit (₹)
                 <input required inputMode="decimal" value={budgetInput} onChange={(event) => setBudgetInput(event.target.value)} className="mt-1 min-h-12 w-full rounded-xl border border-slate-200 px-3 text-lg text-slate-900" />
@@ -512,7 +562,7 @@ export function BudgetTab({
             )}
             {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
             <button type="submit" disabled={saving} className="min-h-11 w-full rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white disabled:bg-slate-300">
-              {saving ? 'Saving…' : nameOnlyEdit ? 'Save Name' : 'Save Category'}
+              {saving ? 'Saving…' : 'Save Category'}
             </button>
           </form>
         </Modal>
