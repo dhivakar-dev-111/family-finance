@@ -6,6 +6,7 @@ import {
   Heart,
   Home,
   IndianRupee,
+  Landmark,
   MoreHorizontal,
   Plus,
   ShoppingBag,
@@ -24,6 +25,7 @@ import {
 } from 'firebase/firestore'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../context/useAuth'
+import { getCategoryIconName } from '../lib/categoryIcons'
 import { db } from '../lib/firebase'
 import { formatINR, getMonthKey, getTodayDateStr, rupeesToPaise } from '../lib/format'
 import { TransactionHistoryPage } from './TransactionHistoryPage'
@@ -48,10 +50,12 @@ const categoryIcons: Record<string, LucideIcon> = {
   CircleDollarSign,
   CreditCard,
   IndianRupee,
+  Landmark,
   Receipt: IndianRupee,
 }
 
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
+const recentEntriesLimit = 10
 
 interface QuickAddTabProps {
   categories: Category[]
@@ -129,7 +133,7 @@ export function QuickAddTab({
 
   const transactionGroups = useMemo<TransactionGroup[]>(() => {
     const groups = new Map<string, Transaction[]>()
-    for (const transaction of transactions.slice(0, 5)) {
+    for (const transaction of transactions.slice(0, recentEntriesLimit)) {
       const group = groups.get(transaction.txnDate) ?? []
       group.push(transaction)
       groups.set(transaction.txnDate, group)
@@ -147,36 +151,47 @@ export function QuickAddTab({
       setCategoryError('Enter a category name.')
       return
     }
-    if (categories.some(
-      (category) => category.type === type && category.name.toLowerCase() === name.toLowerCase(),
-    )) {
+    const matchesName = (category: Category) =>
+      category.type === type && category.name.toLowerCase() === name.toLowerCase()
+    if (categories.some((category) => matchesName(category) && category.isActive !== false)) {
       setCategoryError('A category with this name already exists.')
       return
     }
+    const archivedCategory = categories.find(
+      (category) => matchesName(category) && category.isActive === false,
+    )
 
     setCategorySaving(true)
     setCategoryError(null)
     try {
-      const sortOrder = Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
-      const categoryRef = await addDoc(collection(db, 'categories'), {
-        name,
-        type,
-        color: 'slate',
-        icon: 'Tag',
-        sortOrder,
-      })
+      const icon = getCategoryIconName(name)
+      const sortOrder = archivedCategory?.sortOrder
+        ?? Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
+      const categoryRef = archivedCategory
+        ? doc(db, 'categories', archivedCategory.id)
+        : await addDoc(collection(db, 'categories'), {
+            name,
+            type,
+            color: 'slate',
+            icon,
+            sortOrder,
+          })
+      if (archivedCategory) {
+        await updateDoc(categoryRef, { name, icon, isActive: true })
+      }
       setPendingCategory({
         id: categoryRef.id,
         name,
         type,
-        color: 'slate',
-        icon: 'Tag',
+        color: archivedCategory?.color ?? 'slate',
+        icon,
         sortOrder,
+        isActive: true,
       })
       setSelectedCategoryId(categoryRef.id)
       setNewCategoryName('')
       setNewCategoryOpen(false)
-      setToast(`${name} category added`)
+      setToast(`${name} category ${archivedCategory ? 'restored' : 'added'}`)
     } catch (error: unknown) {
       setCategoryError(error instanceof Error ? error.message : 'Could not add this category.')
     } finally {
@@ -560,10 +575,10 @@ export function QuickAddTab({
             No entries for this month yet.
           </p>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-3">
             {transactionGroups.map((group) => (
               <div key={group.date}>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   {formatDate(group.date)}
                 </h4>
                 <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -573,27 +588,24 @@ export function QuickAddTab({
                     return (
                       <article
                         key={transaction.id}
-                        className="flex items-center gap-3 border-b border-slate-100 p-3 last:border-b-0"
+                        className="flex items-center gap-2 border-b border-slate-100 px-2.5 py-2 last:border-b-0"
                       >
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600">
-                          <Icon aria-hidden="true" size={19} />
+                        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+                          <Icon aria-hidden="true" size={16} />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-slate-900">
+                          <p className="truncate text-xs font-semibold text-slate-900">
                             {category?.name ?? 'Unknown category'}
                           </p>
                           {transaction.note && (
-                            <p className="truncate text-xs text-slate-500">{transaction.note}</p>
+                            <p className="truncate text-[11px] text-slate-500">{transaction.note}</p>
                           )}
-                          <p className="mt-1 truncate text-[11px] text-slate-500">
-                            {transaction.loggedByName || transaction.loggedByEmail}
+                          <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                            {transaction.loggedByName || transaction.loggedByEmail} · {transaction.paymentMode}
                           </p>
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            <Badge>{transaction.paymentMode}</Badge>
-                          </div>
                         </div>
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          <span className={`text-sm font-semibold tabular-nums ${
+                        <div className="flex shrink-0 flex-col items-end gap-0.5">
+                          <span className={`text-xs font-semibold tabular-nums ${
                             transaction.type === 'INCOME' ? 'text-emerald-700' : 'text-slate-900'
                           }`}>
                             {transaction.type === 'INCOME' ? '+' : '−'}{formatINR(transaction.amountPaise)}
@@ -602,7 +614,7 @@ export function QuickAddTab({
                             type="button"
                             disabled={deletingId === transaction.id}
                             onClick={() => void deleteTransaction(transaction)}
-                            className="min-h-8 rounded px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                            className="min-h-7 rounded px-1.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                             aria-label={`Delete ${category?.name ?? 'transaction'} entry`}
                           >
                             {deletingId === transaction.id ? 'Deleting…' : 'Delete'}
@@ -655,14 +667,6 @@ function PillSelector<Option extends string>({
         ))}
       </div>
     </fieldset>
-  )
-}
-
-function Badge({ children }: { children: string }) {
-  return (
-    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-      {children}
-    </span>
   )
 }
 
