@@ -35,6 +35,7 @@ function App() {
   const [activeTab, setActiveTab] = useState<Tab>('Add')
   const [monthKey, setMonthKey] = useState(() => getMonthKey(getTodayDateStr()))
   const [filterMode, setFilterMode] = useState<EntryFilterMode>('self')
+  const [budgetFilterMode, setBudgetFilterMode] = useState<EntryFilterMode>('self')
   const [personEmail, setPersonEmail] = useState('')
   const [seedFailure, setSeedFailure] = useState<{ uid: string; message: string } | null>(null)
   const [recurringFailure, setRecurringFailure] = useState<{ uid: string; message: string } | null>(null)
@@ -233,8 +234,8 @@ function App() {
             monthKey={monthKey}
             loading={loading}
             dataError={error}
-            filterMode={filterMode}
-            onFilterModeChange={setFilterMode}
+            filterMode={budgetFilterMode}
+            onFilterModeChange={setBudgetFilterMode}
             allowedEmails={workspace?.memberEmails ?? []}
             personEmail={selectedPersonEmail}
             onPersonChange={setPersonEmail}
