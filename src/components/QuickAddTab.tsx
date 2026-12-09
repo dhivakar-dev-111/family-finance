@@ -29,7 +29,6 @@ import { getCategoryIconName } from '../lib/categoryIcons'
 import { db } from '../lib/firebase'
 import { formatINR, getMonthKey, getTodayDateStr, rupeesToPaise } from '../lib/format'
 import { TransactionHistoryPage } from './TransactionHistoryPage'
-import { TransactionUserFilter } from './TransactionUserFilter'
 import type {
   Category,
   EntryFilterMode,
@@ -131,9 +130,16 @@ export function QuickAddTab({
     return () => window.clearTimeout(timeoutId)
   }, [toast])
 
+  const recentTransactions = useMemo(
+    () => transactions.filter((transaction) =>
+      transaction.loggedByEmail.toLowerCase() === user?.email?.toLowerCase(),
+    ),
+    [transactions, user?.email],
+  )
+
   const transactionGroups = useMemo<TransactionGroup[]>(() => {
     const groups = new Map<string, Transaction[]>()
-    for (const transaction of transactions.slice(0, recentEntriesLimit)) {
+    for (const transaction of recentTransactions.slice(0, recentEntriesLimit)) {
       const group = groups.get(transaction.txnDate) ?? []
       group.push(transaction)
       groups.set(transaction.txnDate, group)
@@ -142,7 +148,7 @@ export function QuickAddTab({
       date,
       transactions: groupedTransactions,
     }))
-  }, [transactions])
+  }, [recentTransactions])
 
   async function addCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -329,7 +335,10 @@ export function QuickAddTab({
         onPersonChange={onPersonChange}
         currentUserEmail={user?.email ?? null}
         deletingId={deletingId}
-        onBack={() => setHistoryOpen(false)}
+        onBack={() => {
+          onFilterModeChange('self')
+          setHistoryOpen(false)
+        }}
         onEdit={startEditingTransaction}
         onDelete={(transaction) => void deleteTransaction(transaction)}
       />
@@ -554,7 +563,7 @@ export function QuickAddTab({
       <section className="mt-8" aria-labelledby="recent-entries-heading">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h3 id="recent-entries-heading" className="text-lg font-semibold text-slate-900">Recent Entries</h3>
-          {transactions.length > 0 && (
+          {recentTransactions.length > 0 && (
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
@@ -565,13 +574,6 @@ export function QuickAddTab({
           )}
           {loading && <span className="text-xs text-slate-500">Updating…</span>}
         </div>
-        <TransactionUserFilter
-          mode={filterMode}
-          onModeChange={onFilterModeChange}
-          allowedEmails={allowedEmails}
-          personEmail={personEmail}
-          onPersonChange={onPersonChange}
-        />
         {dataError ? (
           <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{dataError}</p>
         ) : transactionGroups.length === 0 ? (
