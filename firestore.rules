@@ -84,9 +84,17 @@ service cloud.firestore {
           && request.resource.data.amountPaise is int
           && request.resource.data.amountPaise > 0
           && request.resource.data.type in ['EXPENSE', 'INCOME']
-          && request.resource.data.reason is string
-          && request.resource.data.reason.size() > 0
-          && request.resource.data.reason.size() <= 200;
+          && request.resource.data.txnDate is string
+          && request.resource.data.monthKey is string
+          && request.resource.data.categoryId is string
+          && request.resource.data.loggedByEmail is string
+          && (!('note' in request.resource.data)
+            || (request.resource.data.note is string
+              && request.resource.data.note.size() <= 200));
+      }
+
+      match /category_budgets/{budgetId} {
+        allow read, write: if isWorkspaceMember(workspaceId);
       }
 
       match /{subcollection}/{docId} {
