@@ -47,11 +47,12 @@ export function useMonthData(
   selectedMonth: string,
   enabled: boolean,
   loggedByEmail: string | null,
+  activeWorkspaceId: string | null,
 ): MonthData {
   const [data, setData] = useState<MonthDataState>(() => emptyMonthData('', null))
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !activeWorkspaceId) return
     let active = true
     const updateData = (update: (current: MonthDataState) => MonthDataState) => {
       if (!active) return
@@ -65,7 +66,7 @@ export function useMonthData(
     }
 
     const unsubscribeCategories = onSnapshot(
-      query(collection(db, 'categories'), orderBy('sortOrder')),
+      query(collection(db, 'workspaces', activeWorkspaceId, 'categories'), orderBy('sortOrder')),
       (snapshot) => {
         const nextCategories = snapshot.docs.map((categoryDoc) => ({
             ...categoryDoc.data(),
@@ -87,11 +88,11 @@ export function useMonthData(
     )
     const transactionsQuery = loggedByEmail
       ? query(
-        collection(db, 'transactions'),
+        collection(db, 'workspaces', activeWorkspaceId, 'transactions'),
         where('monthKey', '==', selectedMonth),
         where('loggedByEmail', '==', loggedByEmail),
       )
-      : query(collection(db, 'transactions'), where('monthKey', '==', selectedMonth))
+      : query(collection(db, 'workspaces', activeWorkspaceId, 'transactions'), where('monthKey', '==', selectedMonth))
     const unsubscribeTransactions = onSnapshot(
       transactionsQuery,
       (snapshot) => {
@@ -124,7 +125,7 @@ export function useMonthData(
       unsubscribeCategories()
       unsubscribeTransactions()
     }
-  }, [selectedMonth, enabled, loggedByEmail])
+  }, [selectedMonth, enabled, loggedByEmail, activeWorkspaceId])
 
   if (!enabled) {
     return { categories: [], transactions: [], loading: false, error: null }

@@ -298,3 +298,19 @@ export async function parseExpenseText(
   const request: ParseExpenseRequest = { text }
   return parseExpenseDraft(await postJson('/api/v1/chat/parse-expense', request, signal))
 }
+
+export async function refreshAiWorkspace(): Promise<void> {
+  if (!apiBaseUrl) return
+  try {
+    const token = await getIdToken(false)
+    await fetch(`${apiBaseUrl}/api/v1/chat/refresh-workspace`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    })
+  } catch {
+    // Workspace changes should remain usable while the AI backend is offline or waking up.
+  }
+}

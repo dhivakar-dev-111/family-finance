@@ -13,7 +13,7 @@ import { db } from './firebase'
 import { getMonthKey, getTodayDateStr } from './format'
 import type { RecurringTemplate, StoredTransactionType } from '../types/finance'
 
-export async function postDueRecurringTransactions(user: User): Promise<number> {
+export async function postDueRecurringTransactions(user: User, activeWorkspaceId: string): Promise<number> {
   if (!user.email) {
     throw new Error('Your account email is unavailable; recurring transactions were not posted.')
   }
@@ -22,7 +22,10 @@ export async function postDueRecurringTransactions(user: User): Promise<number> 
   const currentMonthKey = getMonthKey(today)
   const currentDay = Number(today.slice(-2))
   const templatesSnapshot = await getDocs(
-    query(collection(db, 'recurring_templates'), where('isActive', '==', true)),
+    query(
+      collection(db, 'workspaces', activeWorkspaceId, 'recurring_templates'),
+      where('isActive', '==', true),
+    ),
   )
 
   let postedCount = 0
@@ -51,7 +54,7 @@ export async function postDueRecurringTransactions(user: User): Promise<number> 
       template.type === 'income' ? 'INCOME' : 'EXPENSE'
     const txnDate = `${currentMonthKey}-${String(template.dayOfMonth).padStart(2, '0')}`
     const transactionId = `rec_${template.id}_${currentMonthKey}`
-    await setDoc(doc(db, 'transactions', transactionId), {
+    await setDoc(doc(db, 'workspaces', activeWorkspaceId, 'transactions', transactionId), {
       amountPaise: template.amountPaise,
       txnDate,
       monthKey: currentMonthKey,

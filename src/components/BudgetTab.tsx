@@ -42,7 +42,7 @@ export function BudgetTab({
   personEmail,
   onPersonChange,
 }: BudgetTabProps) {
-  const { user } = useAuth()
+  const { user, activeWorkspaceId } = useAuth()
   const currentUserEmail = user?.email ?? null
   const selectedBudgetOwnerEmail = filterMode === 'self'
     ? currentUserEmail
@@ -78,10 +78,10 @@ export function BudgetTab({
   const migrationStartedFor = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!selectedBudgetOwnerEmail) return
+    if (!selectedBudgetOwnerEmail || !activeWorkspaceId) return
     return onSnapshot(
       query(
-        collection(db, 'category_budgets'),
+        collection(db, 'workspaces', activeWorkspaceId, 'category_budgets'),
         where('loggedByEmail', '==', selectedBudgetOwnerEmail),
       ),
       (snapshot) => {
@@ -110,7 +110,7 @@ export function BudgetTab({
         })
       },
     )
-  }, [selectedBudgetOwnerEmail])
+  }, [selectedBudgetOwnerEmail, activeWorkspaceId])
 
   useEffect(() => {
     const categoryBudgetKey = categories
@@ -128,7 +128,8 @@ export function BudgetTab({
 
     migrationStartedFor.current = migrationKey
     let active = true
-    void copyLegacyCategoryBudgets(categories, currentUserEmail)
+    if (!activeWorkspaceId) return
+    void copyLegacyCategoryBudgets(categories, currentUserEmail, activeWorkspaceId)
       .then(() => {
         if (active) setBudgetMigration({ ownerEmail: currentUserEmail, error: null })
       })
@@ -145,7 +146,7 @@ export function BudgetTab({
     return () => {
       active = false
     }
-  }, [categories, currentUserEmail, loading])
+  }, [categories, currentUserEmail, loading, activeWorkspaceId])
 
   const budgetsReady = Boolean(
     selectedBudgetOwnerEmail
@@ -221,15 +222,18 @@ export function BudgetTab({
 
     setSaving(true)
     try {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
       const batch = writeBatch(db)
       let hasChanges = false
       if (trimmedName !== editingCategory.name) {
-        batch.update(doc(db, 'categories', editingCategory.id), { name: trimmedName })
+        batch.update(doc(db, 'workspaces', activeWorkspaceId, 'categories', editingCategory.id), { name: trimmedName })
         hasChanges = true
       }
       if (shouldUpdateBudget && monthlyLimitPaise !== null && currentUserEmail) {
         const budgetRef = doc(
           db,
+          'workspaces',
+          activeWorkspaceId,
           'category_budgets',
           getCategoryBudgetDocumentId(currentUserEmail, editingCategory.id),
         )
@@ -265,7 +269,8 @@ export function BudgetTab({
     setError(null)
     setNotice(null)
     try {
-      await updateDoc(doc(db, 'categories', category.id), { isActive: false })
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await updateDoc(doc(db, 'workspaces', activeWorkspaceId, 'categories', category.id), { isActive: false })
       setNotice(`${category.name} category deleted`)
     } catch (deleteError: unknown) {
       setError(deleteError instanceof Error ? deleteError.message : 'Could not delete this category.')
@@ -307,13 +312,16 @@ export function BudgetTab({
 
     setSaving(true)
     try {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
       const sortOrder = archivedCategory?.sortOrder
         ?? Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
       const categoryRef = archivedCategory
-        ? doc(db, 'categories', archivedCategory.id)
-        : doc(collection(db, 'categories'))
+        ? doc(db, 'workspaces', activeWorkspaceId, 'categories', archivedCategory.id)
+        : doc(collection(db, 'workspaces', activeWorkspaceId, 'categories'))
       const budgetRef = doc(
         db,
+        'workspaces',
+        activeWorkspaceId,
         'category_budgets',
         getCategoryBudgetDocumentId(currentUserEmail, categoryRef.id),
       )

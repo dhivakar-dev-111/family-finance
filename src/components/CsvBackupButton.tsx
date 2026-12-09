@@ -4,6 +4,7 @@ import { Download } from 'lucide-react'
 import { db } from '../lib/firebase'
 import { formatINR } from '../lib/format'
 import type { Category, Transaction } from '../types/finance'
+import { useAuth } from '../context/useAuth'
 
 interface CsvBackupButtonProps {
   monthKey: string
@@ -18,6 +19,7 @@ export function CsvBackupButton({
   categories,
   loggedByEmail,
 }: CsvBackupButtonProps) {
+  const { activeWorkspaceId } = useAuth()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,18 +70,20 @@ export function CsvBackupButton({
     setBusy(true)
     setError(null)
     try {
-      const transactionsCollection = collection(db, 'transactions')
+      const year = monthKey.slice(0, 4)
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      const transactionsCollection = collection(db, 'workspaces', activeWorkspaceId, 'transactions')
       const snapshot = await getDocs(loggedByEmail
         ? query(
           transactionsCollection,
           where('loggedByEmail', '==', loggedByEmail),
-          where('monthKey', '>=', '2027-01'),
-          where('monthKey', '<=', '2027-12'),
+          where('monthKey', '>=', `${year}-01`),
+          where('monthKey', '<=', `${year}-12`),
         )
         : query(
           transactionsCollection,
-          where('monthKey', '>=', '2027-01'),
-          where('monthKey', '<=', '2027-12'),
+          where('monthKey', '>=', `${year}-01`),
+          where('monthKey', '<=', `${year}-12`),
         ))
       const rows = snapshot.docs.map((transactionDoc) => ({
         ...transactionDoc.data(),
@@ -89,9 +93,9 @@ export function CsvBackupButton({
         right.txnDate.localeCompare(left.txnDate)
         || right.id.localeCompare(left.id),
       )
-      exportTransactions(rows, 'family-finance-2027-backup.csv')
+      exportTransactions(rows, `family-finance-${year}-backup.csv`)
     } catch (exportError: unknown) {
-      setError(exportError instanceof Error ? exportError.message : 'Could not export the 2027 backup.')
+      setError(exportError instanceof Error ? exportError.message : 'Could not export the full-year backup.')
     } finally {
       setBusy(false)
     }
@@ -126,7 +130,7 @@ export function CsvBackupButton({
             onClick={() => void exportFullYear()}
             className="min-h-10 w-full rounded-lg px-3 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            {busy ? 'Preparing backup…' : 'Export full year 2027'}
+            {busy ? 'Preparing backup…' : `Export full year ${monthKey.slice(0, 4)}`}
           </button>
           {error && <p role="alert" className="px-3 py-2 text-xs text-rose-700">{error}</p>}
         </div>

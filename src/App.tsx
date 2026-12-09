@@ -7,13 +7,14 @@ import { GoalsTab } from './components/GoalsTab'
 import { LoginScreen } from './components/LoginScreen'
 import { QuickAddTab } from './components/QuickAddTab'
 import { useAuth } from './context/useAuth'
-import { allowedHouseholdEmails } from './lib/household'
 import { getMonthKey, getTodayDateStr } from './lib/format'
 import { postDueRecurringTransactions } from './lib/recurringAutoPost'
 import { removeLegacyScopeFields } from './lib/removeLegacyScope'
 import { seedCategories } from './lib/seedCategories'
 import { useMonthData } from './hooks/useMonthData'
 import type { EntryFilterMode } from './types/finance'
+import { PendingInviteBanner } from './components/PendingInviteBanner'
+import { WorkspaceModal } from './components/WorkspaceModal'
 
 type Tab = 'Add' | 'Budget' | 'Goals'
 
@@ -30,7 +31,7 @@ function shiftMonth(monthKey: string, offset: number): string {
 }
 
 function App() {
-  const { user, status, signOutUser } = useAuth()
+  const { user, status, signOutUser, workspace, activeWorkspaceId, memberCount, workspaceLoading } = useAuth()
   const [activeTab, setActiveTab] = useState<Tab>('Add')
   const [monthKey, setMonthKey] = useState(() => getMonthKey(getTodayDateStr()))
   const [filterMode, setFilterMode] = useState<EntryFilterMode>('self')
@@ -38,8 +39,12 @@ function App() {
   const [seedFailure, setSeedFailure] = useState<{ uid: string; message: string } | null>(null)
   const [recurringFailure, setRecurringFailure] = useState<{ uid: string; message: string } | null>(null)
   const [scopeMigrationFailure, setScopeMigrationFailure] = useState<{ uid: string; message: string } | null>(null)
+  const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false)
+  useEffect(() => {
+    setFilterMode(memberCount <= 1 ? 'self' : 'all')
+  }, [memberCount])
   const selectedPersonEmail =
-    personEmail || user?.email || allowedHouseholdEmails[0] || ''
+    personEmail || user?.email || ''
   const transactionUserEmail = filterMode === 'all'
     ? null
     : filterMode === 'person'
@@ -49,14 +54,15 @@ function App() {
     monthKey,
     status === 'authenticated',
     transactionUserEmail,
+    activeWorkspaceId,
   )
 
   useEffect(() => {
-    if (status !== 'authenticated') return
+    if (status !== 'authenticated' || !activeWorkspaceId) return
     const uid = user?.uid
     if (!uid) return
     let isActive = true
-    void seedCategories().catch((seedFailure: unknown) => {
+    void seedCategories(activeWorkspaceId).catch((seedFailure: unknown) => {
       if (isActive) {
         setSeedFailure({
           uid,
@@ -69,13 +75,13 @@ function App() {
     return () => {
       isActive = false
     }
-  }, [status, user])
+  }, [status, user, activeWorkspaceId])
   const seedError =
     seedFailure && seedFailure.uid === user?.uid ? seedFailure.message : null
   useEffect(() => {
-    if (status !== 'authenticated' || !user?.uid) return
+    if (status !== 'authenticated' || !user?.uid || !activeWorkspaceId) return
     let isActive = true
-    void postDueRecurringTransactions(user).catch((postingError: unknown) => {
+    void postDueRecurringTransactions(user, activeWorkspaceId).catch((postingError: unknown) => {
       if (isActive) {
         setRecurringFailure({
           uid: user.uid,
@@ -88,15 +94,15 @@ function App() {
     return () => {
       isActive = false
     }
-  }, [status, user])
+  }, [status, user, activeWorkspaceId])
   const recurringError =
     recurringFailure && recurringFailure.uid === user?.uid ? recurringFailure.message : null
   useEffect(() => {
-    if (status !== 'authenticated' || !user?.uid) return
+    if (status !== 'authenticated' || !user?.uid || !activeWorkspaceId) return
     const loggedByEmail = user.email
     let isActive = true
     const migration = loggedByEmail
-      ? removeLegacyScopeFields(loggedByEmail)
+      ? removeLegacyScopeFields(loggedByEmail, activeWorkspaceId)
       : Promise.reject(new Error('Your signed-in account email is unavailable.'))
     void migration.catch((migrationError: unknown) => {
       if (isActive) {
@@ -111,13 +117,13 @@ function App() {
     return () => {
       isActive = false
     }
-  }, [status, user])
+  }, [status, user, activeWorkspaceId])
   const scopeMigrationError =
     scopeMigrationFailure && scopeMigrationFailure.uid === user?.uid
       ? scopeMigrationFailure.message
       : null
 
-  if (status === 'loading') {
+  if (status === 'loading' || workspaceLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-slate-500">
         Loading your household…
@@ -136,7 +142,7 @@ function App() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="flex min-h-16 items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold text-slate-900">Family Finance 2027</h1>
+            <h1 className="truncate text-base font-semibold text-slate-900">{workspace?.name || 'Personal Finance'}</h1>
             <div className="mt-1 flex items-center gap-1">
               <button
                 type="button"
@@ -166,12 +172,15 @@ function App() {
               categories={categories}
               loggedByEmail={transactionUserEmail}
             />
-            <span
+            <button
+              type="button"
+              onClick={() => setWorkspaceModalOpen(true)}
+              title="Workspace settings"
               aria-label={user.displayName || user.email || 'Signed-in user'}
-              className="flex size-9 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold uppercase text-slate-700"
+              className="relative flex size-9 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold uppercase text-slate-700"
             >
               {userInitial}
-            </span>
+            </button>
             <button
               type="button"
               onClick={() => void signOutUser()}
@@ -183,6 +192,8 @@ function App() {
           </div>
         </div>
       </header>
+
+      <PendingInviteBanner />
 
       {(recurringError || scopeMigrationError) && (
         <div className="mx-4 mt-3 space-y-2">
@@ -210,7 +221,7 @@ function App() {
             seedError={seedError}
             filterMode={filterMode}
             onFilterModeChange={setFilterMode}
-            allowedEmails={allowedHouseholdEmails}
+            allowedEmails={workspace?.memberEmails ?? []}
             personEmail={selectedPersonEmail}
             onPersonChange={setPersonEmail}
           />
@@ -224,13 +235,15 @@ function App() {
             dataError={error}
             filterMode={filterMode}
             onFilterModeChange={setFilterMode}
-            allowedEmails={allowedHouseholdEmails}
+            allowedEmails={workspace?.memberEmails ?? []}
             personEmail={selectedPersonEmail}
             onPersonChange={setPersonEmail}
           />
         )}
-        {activeTab === 'Goals' && <GoalsTab />}
+        {activeTab === 'Goals' && <GoalsTab selectedMonth={monthKey} />}
       </main>
+
+      <WorkspaceModal open={workspaceModalOpen} onClose={() => setWorkspaceModalOpen(false)} />
 
       <AiAssistantDrawer categories={categories} selectedMonth={monthKey} user={user} />
 

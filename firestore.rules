@@ -1,70 +1,134 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isHouseholdMember() {
+
+    function isSignedIn() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email in [
-          'dhivakarmohan111@gmail.com',
-          'praveenasmart27@gmail.com'
-        ];
+        && request.auth.token.email is string;
     }
 
-    function isValidMonthKey(val) {
-      return val is string && val.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$');
+    function userEmail() {
+      return request.auth.token.email.lower();
     }
 
-    function isValidDateStr(val) {
-      return val is string && val.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    // Optional: uncomment the line below if you want to restrict signup
+    // strictly to emails you add under approved_emails/{lowercaseEmail}
+    function isApprovedUser() {
+      return isSignedIn();
+      // return isSignedIn() && exists(/databases/$(database)/documents/approved_emails/$(userEmail()));
     }
 
-    match /categories/{catId} {
-      allow read, write: if isHouseholdMember();
+    function isWorkspaceMember(workspaceId) {
+      return isApprovedUser() && (
+        // Fast path for solo workspaces (zero extra Firestore reads)
+        workspaceId == request.auth.uid ||
+        request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.memberUids
+      );
     }
 
-    match /category_budgets/{budgetId} {
-      allow read: if isHouseholdMember();
-      allow create: if isHouseholdMember()
-        && request.resource.data.loggedByEmail == request.auth.token.email
-        && request.resource.data.categoryId is string
-        && request.resource.data.monthlyLimitPaise is int
-        && request.resource.data.monthlyLimitPaise > 0;
-      allow update: if isHouseholdMember()
-        && resource.data.loggedByEmail == request.auth.token.email
-        && request.resource.data.loggedByEmail == request.auth.token.email
-        && request.resource.data.categoryId == resource.data.categoryId
-        && request.resource.data.monthlyLimitPaise is int
-        && request.resource.data.monthlyLimitPaise > 0;
-      allow delete: if isHouseholdMember()
-        && resource.data.loggedByEmail == request.auth.token.email;
+    // Validates atomic invite acceptance so only the invited email with a PENDING, unexpired invite can join
+    function isValidInviteJoin(workspaceId) {
+      let code = request.resource.data.lastAcceptedInviteCode;
+      let invitePath = /databases/$(database)/documents/workspace_invites/$(code);
+      let oldUids = resource.data.memberUids;
+      let newUids = request.resource.data.memberUids;
+      let oldEmails = resource.data.memberEmails;
+      let newEmails = request.resource.data.memberEmails;
+
+      return isApprovedUser()
+        && code is string
+        && exists(invitePath)
+        && get(invitePath).data.workspaceId == workspaceId
+        && get(invitePath).data.status == 'PENDING'
+        && get(invitePath).data.invitedEmail == userEmail()
+        && get(invitePath).data.expiresAt > request.time
+        && getAfter(invitePath).data.status == 'ACCEPTED'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['memberUids', 'memberEmails', 'lastAcceptedInviteCode', 'updatedAt'])
+        && newUids.hasAll(oldUids)
+        && newUids.size() == oldUids.size() + 1
+        && request.auth.uid in newUids
+        && !(request.auth.uid in oldUids)
+        && newEmails.hasAll(oldEmails)
+        && userEmail() in newEmails;
     }
 
-    match /transactions/{txnId} {
-      allow read, delete: if isHouseholdMember();
-      allow create, update: if isHouseholdMember()
-        && request.resource.data.amountPaise is int
-        && request.resource.data.amountPaise > 0
-        && request.resource.data.type in ['EXPENSE', 'INCOME']
-        && request.resource.data.paymentMode in ['UPI', 'CARD', 'CASH']
-        && isValidDateStr(request.resource.data.txnDate)
-        && isValidMonthKey(request.resource.data.monthKey)
-        && request.resource.data.loggedByEmail == request.auth.token.email;
-      allow update: if isHouseholdMember()
-        && resource.data.loggedByEmail == request.auth.token.email
-        && request.resource.data.loggedByEmail == request.auth.token.email
-        && resource.data.scope in ['SHARED', 'PERSONAL']
-        && !request.resource.data.keys().hasAny(['scope'])
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scope']);
+    // Admin-managed allowlist (read-only by client if you enable gating above)
+    match /approved_emails/{emailDoc} {
+      allow get: if isSignedIn() && emailDoc == userEmail();
+      allow list, write: if false;
     }
 
-    match /recurring_templates/{tplId} {
-      allow read, write: if isHouseholdMember();
+    // User profile & active workspace pointer
+    match /users/{userId} {
+      allow read, write: if isApprovedUser() && request.auth.uid == userId;
     }
 
-    match /goals/{goalId} {
-      allow read, write: if isHouseholdMember();
+    // Workspaces & isolated financial subcollections
+    match /workspaces/{workspaceId} {
+      allow create: if isApprovedUser()
+        && workspaceId == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids == [request.auth.uid];
+
+      allow read: if isWorkspaceMember(workspaceId);
+
+      allow update: if isWorkspaceMember(workspaceId) || isValidInviteJoin(workspaceId);
+
+      allow delete: if isApprovedUser() && resource.data.ownerUid == request.auth.uid;
+
+      match /transactions/{docId} {
+        allow read, delete: if isWorkspaceMember(workspaceId);
+        allow create, update: if isWorkspaceMember(workspaceId)
+          && request.resource.data.amountPaise is int
+          && request.resource.data.amountPaise > 0
+          && request.resource.data.type in ['EXPENSE', 'INCOME']
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() > 0
+          && request.resource.data.reason.size() <= 200;
+      }
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isWorkspaceMember(workspaceId)
+          && subcollection in ['categories', 'goals', 'recurring_templates', 'category_budgets'];
+      }
+    }
+
+    // Email + Code Workspace Invites
+    match /workspace_invites/{inviteCode} {
+      allow create: if isApprovedUser()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.invitedEmail is string
+        && request.resource.data.invitedEmail == request.resource.data.invitedEmail.lower()
+        && isWorkspaceMember(request.resource.data.workspaceId);
+
+      allow read: if isApprovedUser() && (
+        resource.data.createdByUid == request.auth.uid ||
+        resource.data.invitedEmail == userEmail()
+      );
+
+      allow update: if isApprovedUser() && (
+        // Invited user accepting or declining
+        (
+          resource.data.invitedEmail == userEmail()
+          && resource.data.status == 'PENDING'
+          && request.resource.data.status in ['ACCEPTED', 'DECLINED']
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'acceptedByUid', 'respondedAt'])
+        )
+        ||
+        // Creator revoking
+        (
+          resource.data.createdByUid == request.auth.uid
+          && request.resource.data.status == 'REVOKED'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'respondedAt'])
+        )
+      );
+
+      allow delete: if isApprovedUser() && resource.data.createdByUid == request.auth.uid;
     }
   }
 }
