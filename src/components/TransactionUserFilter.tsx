@@ -1,4 +1,5 @@
 import type { EntryFilterMode } from '../types/finance'
+import { useAuth } from '../context/useAuth'
 
 interface TransactionUserFilterProps {
   label?: string
@@ -17,6 +18,8 @@ export function TransactionUserFilter({
   personEmail,
   onPersonChange,
 }: TransactionUserFilterProps) {
+  const { memberCount } = useAuth()
+  if (memberCount <= 1) return null
   return (
     <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
       <label className="text-xs font-medium text-slate-500">

@@ -9,6 +9,7 @@ import type {
   RecurringTemplate,
   TransactionType,
 } from '../types/finance'
+import { useAuth } from '../context/useAuth'
 
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
 
@@ -18,6 +19,7 @@ interface RecurringBillsManagerProps {
 }
 
 export function RecurringBillsManager({ categories, onBack }: RecurringBillsManagerProps) {
+  const { activeWorkspaceId } = useAuth()
   const [templates, setTemplates] = useState<RecurringTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [formOpen, setFormOpen] = useState(false)
@@ -40,8 +42,10 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
   const selectedCategory = availableCategories.find((category) => category.id === categoryId)
     ?? availableCategories[0]
 
-  useEffect(() => onSnapshot(
-    collection(db, 'recurring_templates'),
+  useEffect(() => {
+    if (!activeWorkspaceId) return
+    return onSnapshot(
+    collection(db, 'workspaces', activeWorkspaceId, 'recurring_templates'),
     (snapshot) => {
       const values = snapshot.docs.map((templateDoc) => ({
         ...templateDoc.data(),
@@ -55,7 +59,8 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
       setError(snapshotError.message)
       setLoading(false)
     },
-  ), [])
+    )
+  }, [activeWorkspaceId])
 
   async function addTemplate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -80,7 +85,8 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
 
     setSaving(true)
     try {
-      await addDoc(collection(db, 'recurring_templates'), {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await addDoc(collection(db, 'workspaces', activeWorkspaceId, 'recurring_templates'), {
         name: name.trim(),
         amountPaise,
         categoryId: selectedCategory.id,
@@ -105,7 +111,8 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
   async function toggleTemplate(template: RecurringTemplate) {
     setError(null)
     try {
-      await updateDoc(doc(db, 'recurring_templates', template.id), {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await updateDoc(doc(db, 'workspaces', activeWorkspaceId, 'recurring_templates', template.id), {
         isActive: !template.isActive,
       })
     } catch (updateError: unknown) {
@@ -117,7 +124,8 @@ export function RecurringBillsManager({ categories, onBack }: RecurringBillsMana
     if (!window.confirm(`Delete the recurring template "${template.name}"?`)) return
     setError(null)
     try {
-      await deleteDoc(doc(db, 'recurring_templates', template.id))
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await deleteDoc(doc(db, 'workspaces', activeWorkspaceId, 'recurring_templates', template.id))
     } catch (deleteError: unknown) {
       setError(deleteError instanceof Error ? deleteError.message : 'Could not delete this template.')
     }

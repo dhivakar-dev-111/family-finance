@@ -11,19 +11,20 @@ import { db } from './firebase'
 const legacyScopeValues = ['SHARED', 'PERSONAL']
 const batchSize = 450
 
-export async function removeLegacyScopeFields(loggedByEmail: string): Promise<void> {
-  await removeScopeFromCollection('transactions', loggedByEmail)
-  await removeScopeFromCollection('recurring_templates')
+export async function removeLegacyScopeFields(loggedByEmail: string, activeWorkspaceId: string): Promise<void> {
+  await removeScopeFromCollection(activeWorkspaceId, 'transactions', loggedByEmail)
+  await removeScopeFromCollection(activeWorkspaceId, 'recurring_templates')
 }
 
 async function removeScopeFromCollection(
+  activeWorkspaceId: string,
   collectionName: string,
   loggedByEmail?: string,
 ): Promise<void> {
   const records = await getDocs(loggedByEmail
-    ? query(collection(db, collectionName), where('loggedByEmail', '==', loggedByEmail))
+    ? query(collection(db, 'workspaces', activeWorkspaceId, collectionName), where('loggedByEmail', '==', loggedByEmail))
     : query(
-      collection(db, collectionName),
+      collection(db, 'workspaces', activeWorkspaceId, collectionName),
       where('scope', 'in', legacyScopeValues),
     ))
   const legacyRecords = records.docs.filter((record) =>

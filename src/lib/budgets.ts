@@ -9,6 +9,7 @@ export function getCategoryBudgetDocumentId(loggedByEmail: string, categoryId: s
 export async function copyLegacyCategoryBudgets(
   categories: Category[],
   loggedByEmail: string,
+  activeWorkspaceId: string,
 ): Promise<void> {
   const categoriesWithBudgets = categories.filter((category) =>
     category.type === 'expense'
@@ -22,6 +23,8 @@ export async function copyLegacyCategoryBudgets(
 
     const budgetRef = doc(
       db,
+      'workspaces',
+      activeWorkspaceId,
       'category_budgets',
       getCategoryBudgetDocumentId(loggedByEmail, category.id),
     )

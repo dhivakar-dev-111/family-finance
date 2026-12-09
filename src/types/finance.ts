@@ -14,6 +14,7 @@ export interface Category {
   sortOrder: number
   monthlyLimitPaise?: number
   isActive?: boolean
+  active?: boolean
 }
 
 export interface CategoryBudget {

@@ -5,6 +5,7 @@ import type { Category, PaymentMode, StoredTransactionType } from '../types/fina
 import type { ExpenseDraft } from '../types/ai'
 import { db } from '../lib/firebase'
 import { rupeesToPaise } from '../lib/format'
+import { useAuth } from '../context/useAuth'
 
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
 
@@ -23,6 +24,7 @@ function isValidDate(value: string): boolean {
 }
 
 export function ExpenseDraftCard({ draft: initialDraft, sourceText, categories, user, onDiscard }: ExpenseDraftCardProps) {
+  const { activeWorkspaceId, memberCount } = useAuth()
   const [draft, setDraft] = useState(initialDraft)
   const [amount, setAmount] = useState((initialDraft.amountPaise / 100).toFixed(2))
   const [note, setNote] = useState(sourceText.trim().slice(0, 120))
@@ -73,7 +75,8 @@ export function ExpenseDraftCard({ draft: initialDraft, sourceText, categories, 
 
     setSaving(true)
     try {
-      await addDoc(collection(db, 'transactions'), {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await addDoc(collection(db, 'workspaces', activeWorkspaceId, 'transactions'), {
         amountPaise,
         type: draft.type,
         categoryId: selectedCategory.id,
@@ -83,6 +86,7 @@ export function ExpenseDraftCard({ draft: initialDraft, sourceText, categories, 
         monthKey: draft.txnDate.slice(0, 7),
         loggedByEmail: user.email,
         loggedByName: user.displayName?.trim() || user.email.trim(),
+        scope: memberCount <= 1 ? 'PERSONAL' : 'SHARED',
         createdAt: serverTimestamp(),
       })
       setSaved(true)

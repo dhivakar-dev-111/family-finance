@@ -89,7 +89,7 @@ export function QuickAddTab({
   personEmail,
   onPersonChange,
 }: QuickAddTabProps) {
-  const { user } = useAuth()
+  const { user, activeWorkspaceId, memberCount } = useAuth()
   const [type, setType] = useState<TransactionType>('expense')
   const [amount, setAmount] = useState('')
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -164,12 +164,13 @@ export function QuickAddTab({
     setCategorySaving(true)
     setCategoryError(null)
     try {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
       const icon = getCategoryIconName(name)
       const sortOrder = archivedCategory?.sortOrder
         ?? Math.max(-1, ...categories.map((category) => category.sortOrder)) + 1
       const categoryRef = archivedCategory
-        ? doc(db, 'categories', archivedCategory.id)
-        : await addDoc(collection(db, 'categories'), {
+        ? doc(db, 'workspaces', activeWorkspaceId!, 'categories', archivedCategory.id)
+        : await addDoc(collection(db, 'workspaces', activeWorkspaceId!, 'categories'), {
             name,
             type,
             color: 'slate',
@@ -249,6 +250,7 @@ export function QuickAddTab({
 
     setSaving(true)
     try {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
       const transactionData = {
         amountPaise,
         txnDate,
@@ -266,12 +268,13 @@ export function QuickAddTab({
           setFormError('Only your own expenses can be edited.')
           return
         }
-        await updateDoc(doc(db, 'transactions', editingTransaction.id), transactionData)
+        await updateDoc(doc(db, 'workspaces', activeWorkspaceId!, 'transactions', editingTransaction.id), transactionData)
       } else {
-        await addDoc(collection(db, 'transactions'), {
+        await addDoc(collection(db, 'workspaces', activeWorkspaceId!, 'transactions'), {
           ...transactionData,
           loggedByEmail: user.email,
           loggedByName: user.displayName?.trim() || user.email.trim(),
+          scope: memberCount <= 1 ? 'PERSONAL' : 'SHARED',
           createdAt: serverTimestamp(),
         })
       }
@@ -300,7 +303,8 @@ export function QuickAddTab({
     setDeletingId(transaction.id)
     setFormError(null)
     try {
-      await deleteDoc(doc(db, 'transactions', transaction.id))
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await deleteDoc(doc(db, 'workspaces', activeWorkspaceId!, 'transactions', transaction.id))
       setToast('Entry deleted')
     } catch (error: unknown) {
       setFormError(error instanceof Error ? error.message : 'Could not delete this transaction.')

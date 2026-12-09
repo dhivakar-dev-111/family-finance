@@ -31,7 +31,7 @@ export function LoginScreen() {
           </div>
           <p className="text-sm font-medium text-slate-500">Welcome to</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-            Family Finance 2027
+            Family Finance
           </h1>
           <p className="mt-3 text-sm leading-6 text-slate-600">
             Sign in with an approved household Google account to continue.

@@ -14,11 +14,14 @@ import {
   type ReactNode,
 } from 'react'
 import { auth, googleProvider } from '../lib/firebase'
-import { allowedHouseholdEmails } from '../lib/household'
 import type { AuthStatus } from './auth-types'
 import { AuthContext } from './auth-context'
-
-const allowedEmails = new Set(allowedHouseholdEmails)
+import type { Workspace, WorkspaceInvite } from '../types/workspace'
+import {
+  bootstrapUserWorkspace,
+  listPendingInvitesForEmail,
+  refreshWorkspaceProfile,
+} from '../lib/workspaceService'
 
 function getErrorCode(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -35,6 +38,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [error, setError] = useState<string | null>(null)
+  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null)
+  const [memberCount, setMemberCount] = useState(0)
+  const [workspaceLoading, setWorkspaceLoading] = useState(false)
+  const [pendingInvites, setPendingInvites] = useState<WorkspaceInvite[]>([])
+  const [pendingInviteCodeFromUrl, setPendingInviteCodeFromUrl] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search)
+    const code = params.get('invite')?.trim().toUpperCase()
+    if (!code) return sessionStorage.getItem('pending_invite_code')
+    sessionStorage.setItem('pending_invite_code', code)
+    params.delete('invite')
+    const nextUrl = `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`
+    window.history.replaceState({}, '', nextUrl)
+    return code
+  })
+
   const deniedRef = useRef(false)
 
   useEffect(() => {
@@ -43,24 +62,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (signedInUser) => {
         if (!signedInUser) {
           setUser(null)
+          setWorkspace(null)
+          setActiveWorkspaceId(null)
+          setMemberCount(0)
+          setPendingInvites([])
+          setWorkspaceLoading(false)
           setStatus(deniedRef.current ? 'denied' : 'signedOut')
           return
         }
-
-        const email = signedInUser.email?.trim().toLowerCase()
-        if (!email || !allowedEmails.has(email)) {
-          deniedRef.current = true
-          setUser(null)
-          setStatus('denied')
-          void signOut(auth).catch((signOutError: unknown) => {
-            setError(getErrorMessage(signOutError))
-          })
-          return
-        }
-
         deniedRef.current = false
         setUser(signedInUser)
         setStatus('authenticated')
+        setWorkspaceLoading(true)
+        void bootstrapUserWorkspace(signedInUser)
+          .then(async (result) => {
+            setWorkspace(result.workspace)
+            setActiveWorkspaceId(result.activeWorkspaceId)
+            setMemberCount(result.workspace.memberUids.length)
+            const email = signedInUser.email?.trim().toLowerCase()
+            setPendingInvites(email ? await listPendingInvitesForEmail(email) : [])
+          })
+          .catch((workspaceError: unknown) => {
+            setError(getErrorMessage(workspaceError))
+          })
+          .finally(() => setWorkspaceLoading(false))
       },
       (authError) => {
         setError(getErrorMessage(authError))
@@ -98,9 +123,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const refreshWorkspace = useCallback(async () => {
+    if (!user) return
+    setWorkspaceLoading(true)
+    try {
+      const result = await refreshWorkspaceProfile(user)
+      setWorkspace(result.workspace)
+      setActiveWorkspaceId(result.activeWorkspaceId)
+      setMemberCount(result.workspace.memberUids.length)
+      const email = user.email?.trim().toLowerCase()
+      setPendingInvites(email ? await listPendingInvitesForEmail(email) : [])
+    } catch (workspaceError: unknown) {
+      setError(getErrorMessage(workspaceError))
+    } finally {
+      setWorkspaceLoading(false)
+    }
+  }, [user])
+
+  const clearPendingInviteCodeFromUrl = useCallback(() => {
+    sessionStorage.removeItem('pending_invite_code')
+    setPendingInviteCodeFromUrl(null)
+  }, [])
+
   const value = useMemo(
-    () => ({ user, status, error, signIn, signOutUser }),
-    [user, status, error, signIn, signOutUser],
+    () => ({
+      user,
+      status,
+      error,
+      workspace,
+      activeWorkspaceId,
+      memberCount,
+      workspaceLoading,
+      pendingInvites,
+      pendingInviteCodeFromUrl,
+      signIn,
+      signOutUser,
+      refreshWorkspace,
+      clearPendingInviteCodeFromUrl,
+    }),
+    [
+      user,
+      status,
+      error,
+      workspace,
+      activeWorkspaceId,
+      memberCount,
+      workspaceLoading,
+      pendingInvites,
+      pendingInviteCodeFromUrl,
+      signIn,
+      signOutUser,
+      refreshWorkspace,
+      clearPendingInviteCodeFromUrl,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

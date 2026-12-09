@@ -4,20 +4,24 @@ import { Plus, Target } from 'lucide-react'
 import { db } from '../lib/firebase'
 import { formatINR, getTodayDateStr, rupeesToPaise } from '../lib/format'
 import type { Goal } from '../types/finance'
+import { useAuth } from '../context/useAuth'
 
-export function GoalsTab() {
+export function GoalsTab({ selectedMonth }: { selectedMonth: string }) {
+  const { activeWorkspaceId } = useAuth()
   const [goals, setGoals] = useState<Goal[]>([])
   const [loading, setLoading] = useState(true)
   const [formOpen, setFormOpen] = useState(false)
   const [name, setName] = useState('')
   const [targetAmount, setTargetAmount] = useState('')
-  const [targetDate, setTargetDate] = useState('2027-12-31')
+  const [targetDate, setTargetDate] = useState(`${selectedMonth.slice(0, 4)}-12-31`)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  useEffect(() => onSnapshot(
-    collection(db, 'goals'),
+  useEffect(() => {
+    if (!activeWorkspaceId) return
+    return onSnapshot(
+    collection(db, 'workspaces', activeWorkspaceId, 'goals'),
     (snapshot) => {
       const values = snapshot.docs.map((goalDoc) => ({
         ...goalDoc.data(),
@@ -31,11 +35,13 @@ export function GoalsTab() {
       setError(snapshotError.message)
       setLoading(false)
     },
-  ), [])
+    )
+  }, [activeWorkspaceId])
+  const selectedYear = selectedMonth.slice(0, 4)
 
   const yearGoals = useMemo(
-    () => goals.filter((goal) => goal.targetDate.startsWith('2027-')),
-    [goals],
+    () => goals.filter((goal) => goal.targetDate.startsWith(`${selectedYear}-`)),
+    [goals, selectedYear],
   )
 
   async function addGoal(event: FormEvent<HTMLFormElement>) {
@@ -46,8 +52,8 @@ export function GoalsTab() {
       setError('Enter a goal name.')
       return
     }
-    if (!/^2027-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(targetDate)) {
-      setError('Choose a target date in 2027.')
+    if (!new RegExp(`^${selectedYear}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$`).test(targetDate)) {
+      setError(`Choose a target date in ${selectedYear}.`)
       return
     }
 
@@ -61,7 +67,8 @@ export function GoalsTab() {
 
     setSaving(true)
     try {
-      await addDoc(collection(db, 'goals'), {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await addDoc(collection(db, 'workspaces', activeWorkspaceId, 'goals'), {
         name: name.trim(),
         targetAmountPaise,
         currentPaise: 0,
@@ -69,7 +76,7 @@ export function GoalsTab() {
       })
       setName('')
       setTargetAmount('')
-      setTargetDate('2027-12-31')
+      setTargetDate(`${selectedYear}-12-31`)
       setFormOpen(false)
       setNotice('Savings goal added')
     } catch (saveError: unknown) {
@@ -93,7 +100,8 @@ export function GoalsTab() {
     }
 
     try {
-      await updateDoc(doc(db, 'goals', goal.id), {
+      if (!activeWorkspaceId) throw new Error('Workspace is still loading.')
+      await updateDoc(doc(db, 'workspaces', activeWorkspaceId, 'goals', goal.id), {
         currentPaise: increment(contributionPaise),
       })
       setNotice(`Contribution added to ${goal.name}`)
@@ -106,7 +114,7 @@ export function GoalsTab() {
     <section>
       <div className="mb-5 flex items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-medium text-slate-500">2027 savings plan</p>
+          <p className="text-sm font-medium text-slate-500">{selectedYear} savings plan</p>
           <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Goals</h2>
         </div>
         <button
@@ -135,7 +143,7 @@ export function GoalsTab() {
             </label>
             <label className="text-xs font-medium text-slate-500">
               Target date
-              <input required type="date" min="2027-01-01" max="2027-12-31" value={targetDate} onChange={(event) => setTargetDate(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900" />
+              <input required type="date" min={`${selectedYear}-01-01`} max={`${selectedYear}-12-31`} value={targetDate} onChange={(event) => setTargetDate(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900" />
             </label>
           </div>
           <button type="submit" disabled={saving} className="min-h-11 w-full rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white disabled:bg-slate-300">
@@ -155,7 +163,7 @@ export function GoalsTab() {
       ) : yearGoals.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center">
           <Target aria-hidden="true" className="mx-auto mb-3 text-slate-400" size={26} />
-          <p className="font-medium text-slate-800">No 2027 goals yet</p>
+          <p className="font-medium text-slate-800">No {selectedYear} goals yet</p>
           <p className="mt-2 text-sm text-slate-500">Add a savings goal to track progress and monthly targets.</p>
         </div>
       ) : (

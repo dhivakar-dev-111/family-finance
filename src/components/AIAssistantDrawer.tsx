@@ -15,7 +15,7 @@ interface AiAssistantDrawerProps {
 const askStarters = [
   'This month summary',
   'Which budgets are close to limit?',
-  'How are our 2027 goals tracking?',
+  'How are our savings goals tracking?',
 ]
 const quickLogExamples = ['340 vegetables UPI', '500 petrol personal']
 
