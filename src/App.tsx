@@ -46,9 +46,10 @@ function App() {
   }, [memberCount])
   const selectedPersonEmail =
     personEmail || user?.email || ''
-  const transactionUserEmail = filterMode === 'all'
+  const activeFilterMode = activeTab === 'Budget' ? budgetFilterMode : filterMode
+  const transactionUserEmail = activeFilterMode === 'all'
     ? null
-    : filterMode === 'person'
+    : activeFilterMode === 'person'
       ? selectedPersonEmail || user?.email || null
       : user?.email ?? null
   const { categories, transactions, loading, error } = useMonthData(

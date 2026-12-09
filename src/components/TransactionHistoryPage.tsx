@@ -158,8 +158,9 @@ export function TransactionHistoryPage({
                   </tr>
                   {group.transactions.map((transaction) => {
                     const category = categories.find((item) => item.id === transaction.categoryId)
-                    const canEdit = transaction.type === 'EXPENSE'
-                      && transaction.loggedByEmail === currentUserEmail
+                    const isOwnTransaction = transaction.loggedByEmail.toLowerCase()
+                      === currentUserEmail?.toLowerCase()
+                    const canEdit = transaction.type === 'EXPENSE' && isOwnTransaction
 
                     return (
                       <tr key={transaction.id} className="border-b border-slate-100 last:border-b-0">
@@ -190,15 +191,17 @@ export function TransactionHistoryPage({
                                 <Pencil aria-hidden="true" size={14} />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={deletingId === transaction.id}
-                              onClick={() => onDelete(transaction)}
-                              className="flex size-8 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-                              aria-label={`Delete ${category?.name ?? 'transaction'} entry`}
-                            >
-                              <Trash2 aria-hidden="true" size={14} />
-                            </button>
+                            {isOwnTransaction && (
+                              <button
+                                type="button"
+                                disabled={deletingId === transaction.id}
+                                onClick={() => onDelete(transaction)}
+                                className="flex size-8 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                aria-label={`Delete ${category?.name ?? 'transaction'} entry`}
+                              >
+                                <Trash2 aria-hidden="true" size={14} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

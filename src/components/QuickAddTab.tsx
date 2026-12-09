@@ -299,6 +299,10 @@ export function QuickAddTab({
   }
 
   async function deleteTransaction(transaction: Transaction) {
+    if (transaction.loggedByEmail.toLowerCase() !== user?.email?.toLowerCase()) {
+      setFormError('You can only delete your own entries.')
+      return
+    }
     const categoryName = categories.find((category) => category.id === transaction.categoryId)?.name
       ?? 'transaction'
     const confirmed = window.confirm(
@@ -566,7 +570,10 @@ export function QuickAddTab({
           {recentTransactions.length > 0 && (
             <button
               type="button"
-              onClick={() => setHistoryOpen(true)}
+              onClick={() => {
+                onFilterModeChange('self')
+                setHistoryOpen(true)
+              }}
               className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
             >
               View monthly list
