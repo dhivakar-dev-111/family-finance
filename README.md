@@ -30,3 +30,7 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+## AI Assistant
+
+Set `VITE_AI_API_URL` to the Spring Boot backend's base URL (for example, `http://localhost:8080`) in your local Vite environment. The assistant is disabled when this value is missing. Requests include a Firebase ID token, so the backend must validate Firebase authentication and allow the app's origin through CORS. Do not place backend secrets in Vite environment variables.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, Flag, LayoutDashboard, LogOut, Plus } from 'lucide-react'
+import { AIAssistantDrawer } from './components/AIAssistantDrawer'
 import { BudgetTab } from './components/BudgetTab'
 import { CsvBackupButton } from './components/CsvBackupButton'
 import { GoalsTab } from './components/GoalsTab'
@@ -230,6 +231,8 @@ function App() {
         )}
         {activeTab === 'Goals' && <GoalsTab />}
       </main>
+
+      <AIAssistantDrawer categories={categories} selectedMonth={monthKey} />
 
       <nav
         aria-label="Main navigation"
