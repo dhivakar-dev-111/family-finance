@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { Download } from 'lucide-react'
 import { db } from '../lib/firebase'
-import { formatINR } from '../lib/format'
 import type { Category, Transaction } from '../types/finance'
 import { useAuth } from '../context/useAuth'
 
@@ -44,7 +43,7 @@ export function CsvBackupButton({
       transaction.type,
       categoryNames.get(transaction.categoryId) ?? 'Unknown category',
       String(transaction.amountPaise),
-      formatINR(transaction.amountPaise),
+      (transaction.amountPaise / 100).toFixed(2),
       transaction.paymentMode,
       transaction.note ?? '',
       transaction.loggedByName,
@@ -53,7 +52,7 @@ export function CsvBackupButton({
     const csv = [columns, ...csvRows]
       .map((row) => row.map(escapeCsvValue).join(','))
       .join('\r\n')
-    const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' })
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -140,5 +139,7 @@ export function CsvBackupButton({
 }
 
 function escapeCsvValue(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`
+  return /[",\r\n]/.test(value)
+    ? `"${value.replace(/"/g, '""')}"`
+    : value
 }
