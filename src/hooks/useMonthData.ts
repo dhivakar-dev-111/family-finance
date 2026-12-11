@@ -48,6 +48,7 @@ export function useMonthData(
   enabled: boolean,
   loggedByEmail: string | null,
   activeWorkspaceId: string | null,
+  refreshNonce: number,
 ): MonthData {
   const [data, setData] = useState<MonthDataState>(() => emptyMonthData('', null))
 
@@ -125,7 +126,7 @@ export function useMonthData(
       unsubscribeCategories()
       unsubscribeTransactions()
     }
-  }, [selectedMonth, enabled, loggedByEmail, activeWorkspaceId])
+  }, [selectedMonth, enabled, loggedByEmail, activeWorkspaceId, refreshNonce])
 
   if (!enabled) {
     return { categories: [], transactions: [], loading: false, error: null }

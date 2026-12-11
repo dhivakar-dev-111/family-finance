@@ -23,12 +23,13 @@ import {
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../context/useAuth'
 import { getCategoryIconName } from '../lib/categoryIcons'
 import { db } from '../lib/firebase'
 import { formatINR, getMonthKey, getTodayDateStr, rupeesToPaise } from '../lib/format'
 import { TransactionHistoryPage } from './TransactionHistoryPage'
+import { ReviewAndCategorizeModal } from './ReviewAndCategorizeModal'
 import type {
   Category,
   EntryFilterMode,
@@ -55,6 +56,25 @@ const categoryIcons: Record<string, LucideIcon> = {
 
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
 const recentEntriesLimit = 10
+
+function defaultTransactionDate(monthKey: string): string {
+  const today = getTodayDateStr()
+  return getMonthKey(today) === monthKey ? today : `${monthKey}-01`
+}
+
+function isNeedsReviewCategory(category: Category): boolean {
+  return category.name.trim().toLowerCase() === 'needs review'
+    || category.id.trim().toLowerCase().replace(/_/g, '-') === 'needs-review'
+}
+
+function isNeedsReviewTransaction(
+  transaction: Transaction,
+  categories: Category[],
+): boolean {
+  const category = categories.find((item) => item.id === transaction.categoryId)
+  return (category ? isNeedsReviewCategory(category) : false)
+    || transaction.categoryId.trim().toLowerCase().replace(/_/g, '-') === 'needs-review'
+}
 
 interface QuickAddTabProps {
   categories: Category[]
@@ -94,7 +114,7 @@ export function QuickAddTab({
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI')
   const [note, setNote] = useState('')
-  const [txnDate, setTxnDate] = useState(getTodayDateStr)
+  const [txnDate, setTxnDate] = useState(() => defaultTransactionDate(monthKey))
   const [newCategoryOpen, setNewCategoryOpen] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
   const [categorySaving, setCategorySaving] = useState(false)
@@ -106,6 +126,8 @@ export function QuickAddTab({
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const previousMonthKey = useRef(monthKey)
 
   const categoriesWithPending = useMemo(
     () => pendingCategory && !categories.some((category) => category.id === pendingCategory.id)
@@ -130,11 +152,24 @@ export function QuickAddTab({
     return () => window.clearTimeout(timeoutId)
   }, [toast])
 
+  useEffect(() => {
+    if (previousMonthKey.current === monthKey) return
+    previousMonthKey.current = monthKey
+    setTxnDate(defaultTransactionDate(monthKey))
+  }, [monthKey])
+
   const recentTransactions = useMemo(
     () => transactions.filter((transaction) =>
       transaction.loggedByEmail.toLowerCase() === user?.email?.toLowerCase(),
     ),
     [transactions, user?.email],
+  )
+
+  const needsReviewTransactions = useMemo(
+    () => transactions.filter((transaction) =>
+      isNeedsReviewTransaction(transaction, categories),
+    ),
+    [categories, transactions],
   )
 
   const transactionGroups = useMemo<TransactionGroup[]>(() => {
@@ -226,7 +261,7 @@ export function QuickAddTab({
     setEditingTransaction(null)
     setAmount('')
     setNote('')
-    setTxnDate(getTodayDateStr())
+    setTxnDate(defaultTransactionDate(monthKey))
     setFormError(null)
   }
 
@@ -288,7 +323,7 @@ export function QuickAddTab({
       setEditingTransaction(null)
       setAmount('')
       setNote('')
-      setTxnDate(getTodayDateStr())
+      setTxnDate(defaultTransactionDate(monthKey))
       setFormError(null)
       setToast(editingTransaction ? `${savedType} updated` : `${savedType} saved`)
     } catch (error: unknown) {
@@ -325,37 +360,67 @@ export function QuickAddTab({
 
   if (historyOpen) {
     return (
-      <TransactionHistoryPage
-        categories={categories}
-        transactions={transactions}
-        monthKey={monthKey}
-        loading={loading}
-        dataError={dataError}
-        actionError={formError}
-        filterMode={filterMode}
-        onFilterModeChange={onFilterModeChange}
-        allowedEmails={allowedEmails}
-        personEmail={personEmail}
-        onPersonChange={onPersonChange}
-        currentUserEmail={user?.email ?? null}
-        deletingId={deletingId}
-        onBack={() => {
-          onFilterModeChange('self')
-          setHistoryOpen(false)
-        }}
-        onEdit={startEditingTransaction}
-        onDelete={(transaction) => void deleteTransaction(transaction)}
-      />
+      <>
+        <TransactionHistoryPage
+          categories={categories}
+          transactions={transactions}
+          monthKey={monthKey}
+          loading={loading}
+          dataError={dataError}
+          actionError={formError}
+          filterMode={filterMode}
+          onFilterModeChange={onFilterModeChange}
+          allowedEmails={allowedEmails}
+          personEmail={personEmail}
+          onPersonChange={onPersonChange}
+          currentUserEmail={user?.email ?? null}
+          deletingId={deletingId}
+          needsReviewCount={needsReviewTransactions.length}
+          onOpenReview={() => setReviewOpen(true)}
+          onBack={() => {
+            onFilterModeChange('self')
+            setHistoryOpen(false)
+          }}
+          onEdit={startEditingTransaction}
+          onDelete={(transaction) => void deleteTransaction(transaction)}
+        />
+        <ReviewAndCategorizeModal
+          open={reviewOpen}
+          transactions={needsReviewTransactions}
+          categories={categories}
+          activeWorkspaceId={activeWorkspaceId}
+          onClose={() => setReviewOpen(false)}
+        />
+      </>
     )
   }
 
   return (
-    <section>
-      <div className="mb-5">
-        <p className="text-sm font-medium text-slate-500">{monthKey}</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+    <section className="pb-24">
+      {needsReviewTransactions.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setReviewOpen(true)}
+          className="mb-4 flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 text-left text-sm font-semibold text-amber-900 hover:bg-amber-100"
+        >
+          <span>Needs Review ({needsReviewTransactions.length})</span>
+          <span className="rounded-full bg-amber-200 px-2 py-1 text-xs">Organize</span>
+        </button>
+      )}
+      <div className="mb-5 flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold tracking-tight text-slate-900 sm:text-2xl">
           {editingTransaction ? 'Edit expense' : 'Add transaction'}
         </h2>
+        <label htmlFor="transaction-date" className="shrink-0">
+          <input
+            id="transaction-date"
+            type="date"
+            aria-label="Transaction date"
+            value={txnDate}
+            onChange={(event) => setTxnDate(event.target.value)}
+            className="min-h-11 w-[132px] rounded-xl border border-slate-200 px-2 text-xs text-slate-800 outline-none focus:border-blue-500"
+          />
+        </label>
       </div>
 
       <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -412,6 +477,9 @@ export function QuickAddTab({
               {availableCategories.map((category) => {
                 const Icon = categoryIcons[category.icon] ?? Tag
                 const selected = category.id === selectedCategory?.id
+                const needsReviewCount = isNeedsReviewCategory(category)
+                  ? needsReviewTransactions.length
+                  : 0
                 return (
                   <button
                     key={category.id}
@@ -426,6 +494,11 @@ export function QuickAddTab({
                   >
                     <Icon aria-hidden="true" size={20} />
                     <span className="text-[11px] leading-tight">{category.name}</span>
+                    {needsReviewCount > 0 && (
+                      <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                        {needsReviewCount}
+                      </span>
+                    )}
                   </button>
                 )
               })}
@@ -451,34 +524,17 @@ export function QuickAddTab({
           selected={paymentMode}
           onSelect={setPaymentMode}
         />
-        <details className="group mt-3">
-          <summary className="min-h-10 cursor-pointer list-none py-2 text-sm font-medium text-blue-700 marker:hidden">
-            Add note or change date
-            <span aria-hidden="true" className="float-right text-slate-400 group-open:rotate-180">⌄</span>
-          </summary>
-          <div className="grid grid-cols-1 gap-3 pb-2 sm:grid-cols-2">
-            <label className="text-xs font-medium text-slate-500">
-              Note
-              <input
-                type="text"
-                maxLength={120}
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="Optional note"
-                className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-blue-500"
-              />
-            </label>
-            <label className="text-xs font-medium text-slate-500">
-              Date
-              <input
-                type="date"
-                value={txnDate}
-                onChange={(event) => setTxnDate(event.target.value)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-blue-500"
-              />
-            </label>
-          </div>
-        </details>
+        <label className="mt-3 block text-xs font-medium text-slate-500">
+          Note
+          <input
+            type="text"
+            maxLength={120}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Optional note"
+            className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-blue-500"
+          />
+        </label>
 
         {formError && (
           <p id="transaction-error" role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
@@ -515,6 +571,14 @@ export function QuickAddTab({
           {toast}
         </p>
       )}
+
+      <ReviewAndCategorizeModal
+        open={reviewOpen}
+        transactions={needsReviewTransactions}
+        categories={categories}
+        activeWorkspaceId={activeWorkspaceId}
+        onClose={() => setReviewOpen(false)}
+      />
 
       {newCategoryOpen && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4">

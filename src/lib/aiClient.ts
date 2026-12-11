@@ -1,16 +1,23 @@
 import { auth } from './firebase'
 import type {
   ApiError,
+  AiChatResponse,
+  EmailSyncRequest,
   AskRequest,
   AskResponse,
   ExpenseDraft,
+  GmailStatus,
   ParseExpenseRequest,
+  ProtocolMode,
+  ProtocolTelemetry,
+  ToolCallTrace,
 } from '../types/ai'
 import type { PaymentMode } from '../types/finance'
 
 const apiBaseUrl = (import.meta.env.VITE_AI_API_URL ?? '').trim().replace(/\/+$/, '')
 const requestTimeoutMs = 60_000
 const paymentModes: PaymentMode[] = ['UPI', 'CARD', 'CASH']
+let activeWorkspaceId: string | null = null
 
 type AiClientErrorKind =
   | 'offline'
@@ -38,12 +45,89 @@ export class AiClientError extends Error {
 
 export const isAiClientConfigured = Boolean(apiBaseUrl)
 
+export function setAiWorkspaceId(workspaceId: string | null): void {
+  activeWorkspaceId = workspaceId
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isPaymentMode(value: unknown): value is PaymentMode {
   return typeof value === 'string' && paymentModes.some((mode) => mode === value)
+}
+
+function isProtocolMode(value: unknown): value is ProtocolMode {
+  return value === 'mcp' || value === 'utcp'
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return isNonNegativeNumber(value) && Number.isSafeInteger(value)
+}
+
+function parseToolCallTrace(value: unknown): ToolCallTrace {
+  if (
+    !isRecord(value)
+    || !isProtocolMode(value.protocol)
+    || typeof value.toolName !== 'string'
+    || !isRecord(value.args)
+    || !isNonNegativeNumber(value.durationMs)
+    || (value.wireFormat !== 'json-rpc-2.0' && value.wireFormat !== 'http-rest')
+    || (value.status !== 'created'
+      && value.status !== 'duplicate_skipped'
+      && value.status !== 'dry_run_valid'
+      && value.status !== 'ok'
+      && value.status !== 'error')
+    || !Object.hasOwn(value, 'requestPreview')
+    || !Object.hasOwn(value, 'responsePreview')
+    || typeof value.isError !== 'boolean'
+  ) {
+    throw new AiClientError('invalid-response', 'AI service returned invalid protocol telemetry.')
+  }
+  return {
+    protocol: value.protocol,
+    toolName: value.toolName,
+    args: value.args,
+    durationMs: value.durationMs,
+    wireFormat: value.wireFormat,
+    status: value.status,
+    requestPreview: value.requestPreview,
+    responsePreview: value.responsePreview,
+    isError: value.isError,
+  }
+}
+
+function parseProtocolTelemetry(value: unknown): ProtocolTelemetry {
+  if (
+    !isRecord(value)
+    || !isProtocolMode(value.protocol)
+    || typeof value.dryRun !== 'boolean'
+    || !isRecord(value.discovery)
+    || !isProtocolMode(value.discovery.protocol)
+    || !isNonNegativeNumber(value.discovery.durationMs)
+    || !isNonNegativeInteger(value.discovery.toolCount)
+    || !isNonNegativeInteger(value.discovery.estimatedSchemaTokens)
+    || !Array.isArray(value.toolCalls)
+    || !isNonNegativeNumber(value.totalToolDurationMs)
+  ) {
+    throw new AiClientError('invalid-response', 'AI service returned invalid protocol telemetry.')
+  }
+  return {
+    protocol: value.protocol,
+    dryRun: value.dryRun,
+    discovery: {
+      protocol: value.discovery.protocol,
+      durationMs: value.discovery.durationMs,
+      toolCount: value.discovery.toolCount,
+      estimatedSchemaTokens: value.discovery.estimatedSchemaTokens,
+    },
+    toolCalls: value.toolCalls.map(parseToolCallTrace),
+    totalToolDurationMs: value.totalToolDurationMs,
+  }
 }
 
 function isValidDate(value: string): boolean {
@@ -107,11 +191,34 @@ function parseApiError(value: unknown): ApiError | null {
   ) {
     return null
   }
+
   return {
     timestamp: value.timestamp,
     status: value.status,
     error: value.error,
     message: value.message,
+  }
+}
+
+function parseGmailStatus(value: unknown): GmailStatus {
+  if (
+    !isRecord(value)
+    || typeof value.connected !== 'boolean'
+    || (value.status !== 'connected'
+      && value.status !== 'reauth_required'
+      && value.status !== 'disconnected')
+    || (value.gmailEmail !== null && typeof value.gmailEmail !== 'string')
+    || (value.lastSyncedAt !== null && typeof value.lastSyncedAt !== 'string')
+    || typeof value.mockMode !== 'boolean'
+  ) {
+    throw new AiClientError('invalid-response', 'AI service returned an invalid Gmail status.')
+  }
+  return {
+    connected: value.connected,
+    status: value.status,
+    gmailEmail: value.gmailEmail,
+    lastSyncedAt: value.lastSyncedAt,
+    mockMode: value.mockMode,
   }
 }
 
@@ -196,7 +303,13 @@ async function logUnauthorizedResponse(
   })
 }
 
-async function postJson(path: string, payload: object, signal?: AbortSignal): Promise<unknown> {
+async function requestJson(
+  method: 'GET' | 'POST',
+  path: string,
+  payload?: object,
+  signal?: AbortSignal,
+  workspaceId?: string,
+): Promise<unknown> {
   if (!apiBaseUrl) {
     throw new AiClientError('not-configured', 'AI service is not configured.')
   }
@@ -224,12 +337,13 @@ async function postJson(path: string, payload: object, signal?: AbortSignal): Pr
     let response: Response
     try {
       const send = async (token: string) => fetch(`${apiBaseUrl}${path}`, {
-        method: 'POST',
+        method,
         headers: {
-          'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+          ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
         },
-        body: JSON.stringify(payload),
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
         signal: controller.signal,
       })
       const initialToken = await getIdToken(false)
@@ -274,12 +388,28 @@ async function postJson(path: string, payload: object, signal?: AbortSignal): Pr
   }
 }
 
+async function postJson(path: string, payload: object, signal?: AbortSignal): Promise<unknown> {
+  return requestJson('POST', path, payload, signal)
+}
+
+async function postJsonForWorkspace(
+  path: string,
+  payload: object,
+): Promise<unknown> {
+  if (!activeWorkspaceId) {
+    throw new AiClientError('not-configured', 'Your workspace is still loading.')
+  }
+  return requestJson('POST', path, payload, undefined, activeWorkspaceId)
+}
+
 export async function askFinanceAi(
   message: string,
   selectedMonth: string,
+  protocol: ProtocolMode,
+  dryRun: boolean,
   signal?: AbortSignal,
 ): Promise<AskResponse> {
-  const request: AskRequest = { message, selectedMonth }
+  const request: AskRequest = { message, selectedMonth, protocol, dryRun }
   const response = await postJson('/api/v1/chat/ask', request, signal)
   if (
     !isRecord(response)
@@ -288,15 +418,89 @@ export async function askFinanceAi(
   ) {
     throw new AiClientError('invalid-response', 'AI service returned an invalid answer. Please try again.')
   }
-  return { reply: response.reply, generatedAt: response.generatedAt }
+
+  const telemetry = response.telemetry == null
+    ? undefined
+    : parseProtocolTelemetry(response.telemetry)
+  return { reply: response.reply, generatedAt: response.generatedAt, telemetry }
+}
+
+export async function sendAiChat(
+  message: string,
+  protocol: ProtocolMode,
+  dryRun: boolean,
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<AiChatResponse> {
+  const trimmedMessage = message.trim()
+  if (trimmedMessage.length === 0 || trimmedMessage.length > 4000) {
+    throw new AiClientError(
+      'request',
+      'Email Sync message must be between 1 and 4000 characters.',
+    )
+  }
+  const request: EmailSyncRequest = {
+    message: trimmedMessage,
+    protocol,
+    dryRun,
+  }
+  const response = await requestJson(
+    'POST',
+    '/api/ai/email-sync',
+    request,
+    signal,
+    workspaceId,
+  )
+  if (
+    !isRecord(response)
+    || typeof response.reply !== 'string'
+    || (response.generatedAt !== undefined && typeof response.generatedAt !== 'string')
+  ) {
+    throw new AiClientError('invalid-response', 'AI service returned an invalid answer. Please try again.')
+  }
+  const telemetry = response.telemetry == null
+    ? undefined
+    : parseProtocolTelemetry(response.telemetry)
+  return {
+    reply: response.reply,
+    generatedAt: response.generatedAt,
+    telemetry,
+  }
 }
 
 export async function parseExpenseText(
   text: string,
+  protocol: ProtocolMode,
+  dryRun: boolean,
   signal?: AbortSignal,
 ): Promise<ExpenseDraft> {
-  const request: ParseExpenseRequest = { text }
+  const request: ParseExpenseRequest = { text, protocol, dryRun }
   return parseExpenseDraft(await postJson('/api/v1/chat/parse-expense', request, signal))
+}
+
+export async function getGmailStatus(): Promise<GmailStatus> {
+  if (!activeWorkspaceId) {
+    throw new AiClientError('not-configured', 'Your workspace is still loading.')
+  }
+  return parseGmailStatus(
+    await requestJson('GET', '/api/auth/gmail/status', undefined, undefined, activeWorkspaceId),
+  )
+}
+
+export async function connectGmail(returnTo: string): Promise<{ authUrl: string }> {
+  const value = await postJsonForWorkspace('/api/auth/gmail/connect', { returnTo })
+  if (!isRecord(value) || typeof value.authUrl !== 'string') {
+    throw new AiClientError('invalid-response', 'AI service returned an invalid Gmail authorization URL.')
+  }
+  return { authUrl: value.authUrl }
+}
+
+export async function disconnectGmail(): Promise<{ disconnected: boolean }> {
+  const value = await postJsonForWorkspace('/api/auth/gmail/disconnect', {})
+  if (!isRecord(value) || value.disconnected !== true) {
+    throw new AiClientError('invalid-response', 'AI service could not disconnect Gmail.')
+  }
+  return { disconnected: true }
 }
 
 export async function refreshAiWorkspace(): Promise<void> {

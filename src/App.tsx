@@ -15,6 +15,7 @@ import { useMonthData } from './hooks/useMonthData'
 import type { EntryFilterMode } from './types/finance'
 import { PendingInviteBanner } from './components/PendingInviteBanner'
 import { WorkspaceModal } from './components/WorkspaceModal'
+import { GmailCallbackNotice } from './components/GmailCallbackNotice'
 
 type Tab = 'Add' | 'Budget' | 'Goals'
 
@@ -41,6 +42,7 @@ function App() {
   const [recurringFailure, setRecurringFailure] = useState<{ uid: string; message: string } | null>(null)
   const [scopeMigrationFailure, setScopeMigrationFailure] = useState<{ uid: string; message: string } | null>(null)
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false)
+  const [expenseRefreshNonce, setExpenseRefreshNonce] = useState(0)
   useEffect(() => {
     setFilterMode(memberCount <= 1 ? 'self' : 'all')
   }, [memberCount])
@@ -57,6 +59,7 @@ function App() {
     status === 'authenticated',
     transactionUserEmail,
     activeWorkspaceId,
+    expenseRefreshNonce,
   )
 
   useEffect(() => {
@@ -196,6 +199,7 @@ function App() {
       </header>
 
       <PendingInviteBanner />
+      <GmailCallbackNotice />
 
       {(recurringError || scopeMigrationError) && (
         <div className="mx-4 mt-3 space-y-2">
@@ -247,7 +251,13 @@ function App() {
 
       <WorkspaceModal open={workspaceModalOpen} onClose={() => setWorkspaceModalOpen(false)} />
 
-      <AiAssistantDrawer categories={categories} selectedMonth={monthKey} user={user} />
+      <AiAssistantDrawer
+        categories={categories}
+        selectedMonth={monthKey}
+        user={user}
+        activeWorkspaceId={activeWorkspaceId}
+        onExpenseCreated={() => setExpenseRefreshNonce((current) => current + 1)}
+      />
 
       <nav
         aria-label="Main navigation"

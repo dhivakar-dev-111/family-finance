@@ -20,6 +20,8 @@ interface TransactionHistoryPageProps {
   onPersonChange: (email: string) => void
   currentUserEmail: string | null
   deletingId: string | null
+  needsReviewCount: number
+  onOpenReview: () => void
   onBack: () => void
   onEdit: (transaction: Transaction) => void
   onDelete: (transaction: Transaction) => void
@@ -44,6 +46,8 @@ export function TransactionHistoryPage({
   onPersonChange,
   currentUserEmail,
   deletingId,
+  needsReviewCount,
+  onOpenReview,
   onBack,
   onEdit,
   onDelete,
@@ -107,6 +111,17 @@ export function TransactionHistoryPage({
         <p className="text-sm font-medium text-slate-500">{monthKey}</p>
         <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Transactions</h2>
       </div>
+
+      {needsReviewCount > 0 && (
+        <button
+          type="button"
+          onClick={onOpenReview}
+          className="mb-4 flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 text-left text-sm font-semibold text-amber-900"
+        >
+          <span>Needs Review ({needsReviewCount})</span>
+          <span className="rounded-full bg-amber-200 px-2 py-1 text-xs">Organize</span>
+        </button>
+      )}
 
       <TransactionUserFilter
         mode={filterMode}

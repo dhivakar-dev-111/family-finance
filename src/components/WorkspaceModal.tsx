@@ -10,6 +10,7 @@ import {
   switchToPersonalWorkspace,
 } from '../lib/workspaceService'
 import type { WorkspaceInvite } from '../types/workspace'
+import { GmailConnectionCard } from './GmailConnectionCard'
 
 interface WorkspaceModalProps {
   open: boolean
@@ -156,6 +157,8 @@ export function WorkspaceModal({ open, onClose }: WorkspaceModalProps) {
             {workspace?.memberEmails.map((email) => <p key={email} className="text-sm text-slate-700">{email}</p>)}
           </div>
         </section>
+
+        <GmailConnectionCard />
 
         {isOwner && (
           <section className="mt-3 rounded-2xl border border-slate-200 p-4">
