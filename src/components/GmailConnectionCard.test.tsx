@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useGmailStatus } from '../hooks/useGmailStatus'
 import { GmailConnectionCard } from './GmailConnectionCard'
@@ -76,5 +76,27 @@ describe('Gmail connection UI', () => {
     })
     render(<GmailStatusPill showMockMode />)
     expect(screen.getByText('Mock Emails')).toBeInTheDocument()
+  })
+
+  it('disconnects Gmail from the compact connected status pill', async () => {
+    const disconnectGmail = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(useGmailStatus).mockReturnValue({
+      ...baseState,
+      status: {
+        connected: true,
+        status: 'connected',
+        gmailEmail: 'person@example.com',
+        lastSyncedAt: '2026-12-11T04:51:57Z',
+        mockMode: false,
+      },
+      disconnectGmail,
+    })
+
+    render(<GmailStatusPill />)
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Gmail' }))
+
+    await waitFor(() => {
+      expect(disconnectGmail).toHaveBeenCalledOnce()
+    })
   })
 })

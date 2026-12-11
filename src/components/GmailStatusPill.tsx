@@ -7,14 +7,32 @@ interface GmailStatusPillProps {
 }
 
 export function GmailStatusPill({ showMockMode = false }: GmailStatusPillProps) {
-  const { status, loading, connectGmail } = useGmailStatus()
+  const { status, loading, connectGmail, disconnectGmail } = useGmailStatus()
   const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   async function connect() {
     setBusy(true)
+    setActionError(null)
     try {
       const authUrl = await connectGmail(window.location.pathname)
       window.location.assign(authUrl)
+    } catch (connectError: unknown) {
+      console.error('Could not start Gmail setup.', connectError)
+      setActionError(connectError instanceof Error ? connectError.message : 'Could not start Gmail setup.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function disconnect() {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await disconnectGmail()
+    } catch (disconnectError: unknown) {
+      console.error('Could not disconnect Gmail.', disconnectError)
+      setActionError(disconnectError instanceof Error ? disconnectError.message : 'Could not disconnect Gmail.')
     } finally {
       setBusy(false)
     }
@@ -43,14 +61,29 @@ export function GmailStatusPill({ showMockMode = false }: GmailStatusPillProps) 
 
   if (status?.status === 'connected') {
     return (
-      <span
-        role="status"
-        title={status.gmailEmail ?? undefined}
-        className="inline-flex max-w-44 items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800"
-      >
-        <Mail aria-hidden="true" size={12} />
-        <span className="truncate">Gmail Connected</span>
-      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <span
+          role="status"
+          title={status.gmailEmail ?? undefined}
+          className="inline-flex max-w-44 items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800"
+        >
+          <Mail aria-hidden="true" size={12} />
+          <span className="truncate">Gmail Connected</span>
+        </span>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void disconnect()}
+          className="inline-flex min-h-8 items-center rounded-full border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 disabled:opacity-50"
+        >
+          Disconnect Gmail
+        </button>
+        {actionError && (
+          <span role="alert" className="text-[10px] text-rose-700">
+            {actionError}
+          </span>
+        )}
+      </div>
     )
   }
 
