@@ -392,57 +392,61 @@ export function AiAssistantDrawer({
               </div>
             </div>
 
-            {mode === 'email-sync' && ENABLE_AI_DEV_TOOLS && (
+            {mode === 'email-sync' && (
               <div className="shrink-0 px-3 pb-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    role="radiogroup"
-                    aria-label="AI protocol"
-                    className="inline-flex rounded-lg bg-slate-100 p-1"
-                  >
-                    {(['mcp', 'utcp'] as const).map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        role="radio"
-                        aria-checked={protocol === option}
-                        aria-pressed={protocol === option}
-                        disabled={busy}
-                        title={option === 'mcp'
-                          ? 'Calls tools via stateless JSON-RPC 2.0 MCP server (/mcp)'
-                          : 'Reads /utcp JSON manual and calls REST APIs directly'}
-                        onClick={() => changeProtocol(option)}
-                        className={`min-h-8 rounded-md px-3 text-[10px] font-bold ${
-                          protocol === option
-                            ? option === 'mcp'
-                              ? 'bg-blue-700 text-white shadow-sm'
-                              : 'bg-violet-700 text-white shadow-sm'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
+                  {ENABLE_AI_DEV_TOOLS && (
+                    <>
+                      <div
+                        role="radiogroup"
+                        aria-label="AI protocol"
+                        className="inline-flex rounded-lg bg-slate-100 p-1"
                       >
-                        {option.toUpperCase()}
+                        {(['mcp', 'utcp'] as const).map((option) => (
+                          <button
+                            key={option}
+                            type="button"
+                            role="radio"
+                            aria-checked={protocol === option}
+                            aria-pressed={protocol === option}
+                            disabled={busy}
+                            title={option === 'mcp'
+                              ? 'Calls tools via stateless JSON-RPC 2.0 MCP server (/mcp)'
+                              : 'Reads /utcp JSON manual and calls REST APIs directly'}
+                            onClick={() => changeProtocol(option)}
+                            className={`min-h-8 rounded-md px-3 text-[10px] font-bold ${
+                              protocol === option
+                                ? option === 'mcp'
+                                  ? 'bg-blue-700 text-white shadow-sm'
+                                  : 'bg-violet-700 text-white shadow-sm'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            {option.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label="Dry Run"
+                        aria-checked={dryRun}
+                        disabled={busy}
+                        title="Simulate expense creation without saving to DB so you can compare MCP vs. UTCP back-to-back."
+                        onClick={() => changeDryRun(!dryRun)}
+                        className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        <span className={`relative h-5 w-9 rounded-full transition ${
+                          dryRun ? 'bg-amber-500' : 'bg-slate-300'
+                        }`}>
+                          <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow-sm transition ${
+                            dryRun ? 'left-[18px]' : 'left-0.5'
+                          }`} />
+                        </span>
+                        Dry Run
                       </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label="Dry Run"
-                    aria-checked={dryRun}
-                    disabled={busy}
-                    title="Simulate expense creation without saving to DB so you can compare MCP vs. UTCP back-to-back."
-                    onClick={() => changeDryRun(!dryRun)}
-                    className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
-                  >
-                    <span className={`relative h-5 w-9 rounded-full transition ${
-                      dryRun ? 'bg-amber-500' : 'bg-slate-300'
-                    }`}>
-                      <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow-sm transition ${
-                        dryRun ? 'left-[18px]' : 'left-0.5'
-                      }`} />
-                    </span>
-                    Dry Run
-                  </button>
+                    </>
+                  )}
                   <GmailStatusPill showMockMode={ENABLE_AI_DEV_TOOLS} />
                 </div>
               </div>

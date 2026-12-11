@@ -36,6 +36,8 @@ export function useGmailStatus(): GmailStatusState {
     try {
       setStatus(await getGmailStatus())
     } catch (refreshError: unknown) {
+      console.error('Gmail status request failed.', refreshError)
+      setStatus(null)
       setError(refreshError instanceof Error ? refreshError.message : 'Could not load Gmail status.')
     } finally {
       setLoading(false)

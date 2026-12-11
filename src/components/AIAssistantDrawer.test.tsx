@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useGmailStatus } from '../hooks/useGmailStatus'
 
 const mocks = vi.hoisted(() => ({
   askFinanceAi: vi.fn(),
@@ -16,8 +17,8 @@ vi.mock('../lib/aiClient', () => ({
   parseExpenseText: vi.fn(),
 }))
 
-vi.mock('./GmailStatusPill', () => ({
-  GmailStatusPill: () => null,
+vi.mock('../hooks/useGmailStatus', () => ({
+  useGmailStatus: vi.fn(),
 }))
 
 vi.mock('./ExpenseDraftCard', () => ({
@@ -35,6 +36,20 @@ describe('AiAssistantDrawer protocol controls', () => {
     mocks.sendAiChat.mockResolvedValue({
       reply: 'Email scan complete.',
       generatedAt: '2026-12-11T04:51:57Z',
+    })
+    vi.mocked(useGmailStatus).mockReturnValue({
+      status: {
+        connected: false,
+        status: 'disconnected',
+        gmailEmail: null,
+        lastSyncedAt: null,
+        mockMode: false,
+      },
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      connectGmail: vi.fn(),
+      disconnectGmail: vi.fn(),
     })
   })
 
@@ -82,6 +97,22 @@ describe('AiAssistantDrawer protocol controls', () => {
   })
 
   it('hides developer controls and sends production-safe defaults', async () => {
+    mocks.sendAiChat.mockResolvedValue({
+      reply: 'Email scan complete.',
+      generatedAt: '2026-12-11T04:51:57Z',
+      telemetry: {
+        protocol: 'mcp',
+        dryRun: false,
+        discovery: {
+          protocol: 'mcp',
+          durationMs: 42,
+          toolCount: 2,
+          estimatedSchemaTokens: 1400,
+        },
+        toolCalls: [],
+        totalToolDurationMs: 0,
+      },
+    })
     const AiAssistantDrawer = await loadDrawer(false)
     render(
       <AiAssistantDrawer
@@ -99,6 +130,7 @@ describe('AiAssistantDrawer protocol controls', () => {
     expect(screen.queryByRole('switch', { name: 'Dry Run' })).not.toBeInTheDocument()
     expect(screen.queryByText('Dry Run Active — no expenses will be saved')).not.toBeInTheDocument()
     expect(screen.queryByText('Discovery: 42ms')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect Gmail' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Sync transaction emails' }))
 
@@ -111,6 +143,63 @@ describe('AiAssistantDrawer protocol controls', () => {
         expect.any(AbortSignal),
       )
     })
+  })
+
+  it('shows the real Gmail connection state when mock mode is enabled in production', async () => {
+    vi.mocked(useGmailStatus).mockReturnValue({
+      status: {
+        connected: false,
+        status: 'disconnected',
+        gmailEmail: null,
+        lastSyncedAt: null,
+        mockMode: true,
+      },
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      connectGmail: vi.fn(),
+      disconnectGmail: vi.fn(),
+    })
+    const AiAssistantDrawer = await loadDrawer(false)
+    render(
+      <AiAssistantDrawer
+        categories={[]}
+        selectedMonth="2026-12"
+        user={{ email: 'person@example.com', displayName: 'Person' }}
+        activeWorkspaceId="workspace-1"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Finance AI' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email Sync' }))
+
+    expect(screen.getByRole('button', { name: 'Connect Gmail' })).toBeInTheDocument()
+    expect(screen.queryByText('Mock Emails')).not.toBeInTheDocument()
+  })
+
+  it('shows Connect Gmail when the production status request fails', async () => {
+    vi.mocked(useGmailStatus).mockReturnValue({
+      status: null,
+      loading: false,
+      error: 'Gmail status request failed.',
+      refresh: vi.fn(),
+      connectGmail: vi.fn(),
+      disconnectGmail: vi.fn(),
+    })
+    const AiAssistantDrawer = await loadDrawer(false)
+    render(
+      <AiAssistantDrawer
+        categories={[]}
+        selectedMonth="2026-12"
+        user={{ email: 'person@example.com', displayName: 'Person' }}
+        activeWorkspaceId="workspace-1"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Finance AI' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email Sync' }))
+
+    expect(screen.getByRole('button', { name: 'Connect Gmail' })).toBeInTheDocument()
   })
 
   it('renders protocol telemetry below an Email Sync reply', async () => {

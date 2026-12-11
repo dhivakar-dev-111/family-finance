@@ -22,8 +22,12 @@ export function GmailStatusPill({ showMockMode = false }: GmailStatusPillProps) 
 
   if (loading) {
     return (
-      <span role="status" className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-500">
-        Gmail…
+      <span
+        role="status"
+        aria-label="Checking Gmail connection"
+        className="inline-flex min-h-8 animate-pulse items-center gap-1 rounded-full bg-slate-100 px-2 text-[10px] text-slate-500"
+      >
+        Checking Gmail…
       </span>
     )
   }
